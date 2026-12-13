@@ -165,6 +165,8 @@ export async function openAgent(
 		if (model) createOptions.model = model;
 		if (options.thinking) createOptions.thinkingLevel = options.thinking;
 		if (options.readOnly) createOptions.tools = READ_ONLY_TOOLS;
+		else if (options.tools) createOptions.tools = options.tools;
+		if (options.excludeTools) createOptions.excludeTools = options.excludeTools;
 
 		const { session, modelFallbackMessage } = await createAgentSession(createOptions);
 		try {

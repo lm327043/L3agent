@@ -84,6 +84,8 @@ node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能�
     --extensions            加载 Pi 扩展
     --trust                 本次运行信任该项目的 .pi 资源
     --no-trust              本次运行不加载该项目的 .pi 资源
+    --tools <list>          只启用这些工具（逗号分隔，可重复）
+    --exclude-tools <list>  禁用这些工具（逗号分隔，可重复）
 -c, --continue              继续当前工作目录最近一次 L3Agent 会话
     --no-session           只在内存中保存历史
     --session-dir <dir>     自定义会话目录
@@ -91,6 +93,21 @@ node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能�
     --no-stdin              忽略管道 stdin
     --no-usage              不打印每次提示的 [usage] 行
     --list-models           列出已认证模型
+```
+
+### 工具策略
+
+`--tools` 与 `--exclude-tools` 直接透传给 Pi 的工具选择，语义与 Pi 一致：
+
+- `--tools read,grep`：白名单，只启用匹配的工具；名称支持 `*` 通配。宿主工具 `calculate` / `get_time` 同样受白名单约束，需要保留就写进列表
+- `--tools +bash` / `--tools -write`：只含 `+name` / `-name` 时不是白名单，而是在默认集合上增删；这类条目只能写精确名称，且不能与普通名称混用（混用会在启动前报用法错误）
+- `--exclude-tools bash,write`：拒绝列表，在 `tools` 之后生效，同样支持通配
+- 两个开关都可重复传入并累加；`--read-only` 与 `--tools` 互斥，`--exclude-tools` 可以和任一方组合
+
+```bash
+l3a --tools read,grep "只读地看看这个仓库"
+l3a --exclude-tools bash,write "不要执行命令也不要改文件"
+l3a --read-only --exclude-tools read "连读文件也不允许"
 ```
 
 交互命令：

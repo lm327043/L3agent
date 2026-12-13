@@ -11,6 +11,10 @@ export interface CliOptions {
 	extensions: boolean;
 	/** Trust this project's `.pi` resources for this run; undefined keeps the stored or default decision. */
 	trust?: boolean;
+	/** Tool allowlist passed to Pi; `+name` / `-name` entries adjust the default selection instead. */
+	tools?: string[];
+	/** Tool denylist applied after `tools`; names or `*` patterns. */
+	excludeTools?: string[];
 	noSession: boolean;
 	continueSession: boolean;
 	sessionDir?: string;
@@ -42,6 +46,27 @@ function valueAfter(argv: readonly string[], index: number, flag: string): strin
 		throw new UsageError(`${flag} requires a value`);
 	}
 	return value;
+}
+
+/** Collect a comma-separated list; repeating the flag appends to it. */
+function appendList(current: string[] | undefined, value: string, flag: string): string[] {
+	const entries = value
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter((entry) => entry.length > 0);
+	if (entries.length === 0) throw new UsageError(`${flag} requires at least one tool name or pattern`);
+	return [...(current ?? []), ...entries];
+}
+
+/**
+ * Pi reads a list of only `+name` / `-name` entries as additions to and removals from the default
+ * selection, and throws when such entries are mixed with plain names. Fail before any SDK call.
+ */
+function assertToolListIsConsistent(entries: readonly string[], flag: string): void {
+	const adjusted = entries.filter((entry) => entry.startsWith("+") || entry.startsWith("-"));
+	if (adjusted.length > 0 && adjusted.length !== entries.length) {
+		throw new UsageError(`${flag} cannot mix +name/-name entries with plain tool names`);
+	}
 }
 
 /** Parse CLI arguments without performing I/O or loading the SDK. */
@@ -127,6 +152,14 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 				if (options.trust === true) throw new UsageError("--trust and --no-trust cannot be used together");
 				options.trust = false;
 				break;
+			case "--tools":
+				options.tools = appendList(options.tools, valueAfter(argv, index, arg), arg);
+				index += 1;
+				break;
+			case "--exclude-tools":
+				options.excludeTools = appendList(options.excludeTools, valueAfter(argv, index, arg), arg);
+				index += 1;
+				break;
 			case "--no-session":
 				options.noSession = true;
 				break;
@@ -169,6 +202,10 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 	if (options.noSession && options.sessionDir) {
 		throw new UsageError("--session-dir has no effect with --no-session");
 	}
+	if (options.readOnly && options.tools) {
+		throw new UsageError("--read-only and --tools cannot be used together");
+	}
+	if (options.tools) assertToolListIsConsistent(options.tools, "--tools");
 	// "--json needs a prompt" is checked after piped stdin is read, so `--json` with stdin works.
 	if (options.listModels && options.prompt !== undefined) {
 		throw new UsageError("--list-models cannot be combined with a prompt");
