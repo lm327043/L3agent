@@ -59,6 +59,18 @@ l3a --continue
 
 `bin` 只暴露 `l3a` 一个命令；早先的 `l3agent` / `l3pi` 命令名不再提供。配置仍沿用 `L3AGENT_*` 环境变量和 `~/.l3agent/sessions` 会话目录，不受命令名变化影响。
 
+### 单文件产物
+
+`dist/cli.js` 由 esbuild 打包，**内联了 Pi SDK 及其传递依赖**，安装后不需要再安装 `@earendil-works/pi-coding-agent`（约 170 MB 的 `node_modules`）：
+
+```bash
+node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能运行
+```
+
+- 运行 CLI：只需 Node.js + 已认证的 Pi 配置目录（`~/.pi/agent` 或 `L3AGENT_AGENT_DIR`）
+- 作为库使用（`import { openAgent } from "l3agent"`）：`dist/index.js` 未打包，需要自行安装可选 peer 依赖 `@earendil-works/pi-coding-agent` 和 `typebox`
+- 单独拷贝 `dist/cli.js` 到任意目录运行时，请一并带上 `dist/photon_rs_bg.wasm`（读图缩放用），并把文件改名为 `.mjs` 或放在含 `"type": "module"` 的目录中，避免 Node 的模块类型警告
+
 ## CLI
 
 ```text
@@ -118,6 +130,7 @@ src/repl.ts       交互输入与本地命令
 src/presenter.ts  人类可读输出与 JSONL 事件
 src/tools.ts      安全计算、本地时间及 Pi customTools
 src/index.ts      可编程公共 API
+scripts/build.mjs esbuild 单文件打包（内联 Pi SDK）
 ```
 
 Pi `AgentSession` 负责模型调用、工具执行、上下文、重试和压缩；本项目只负责 CLI 产品行为、宿主工具和生命周期。SDK 在当前 Node.js 进程内运行，不需要启动 Pi 子进程。
@@ -129,11 +142,26 @@ npm run check
 npm test
 ```
 
+构建：`npm run build` = `tsc`（类型声明、库入口、测试产物）+ `scripts/build.mjs`（单文件 CLI）。打包脚本可选参数：
+
+```bash
+node scripts/build.mjs --no-minify   # 保留可读代码，便于调试
+node scripts/build.mjs --sourcemap   # 额外生成 dist/cli.js.map（体积很大，默不生成）
+```
+
 测试使用 Node 内置测试运行器，不调用真实模型。CI 在 Node.js 22.19 和 24 上执行依赖安装、TypeScript 严格检查及完整测试，并额外执行一次打包冒烟测试。
 
 ## 打包与发布
 
 产物是一个标准 npm tarball，只包含 `dist/`（不含测试产物）、`src/`（供 source map 调试）、`README.md`、`LICENSE` 和 `package.json`。项目以 **MIT** 许可发布（`package.json` 的 `license` 字段为 `MIT`，版权人见根目录 `LICENSE`）。
+
+CLI 入口 `dist/cli.js` 是 esbuild 打包的单文件 ESM（约 8.2 MB，已压缩；未压缩约 15.3 MB，2333 个模块），内联 Pi SDK，因此 `package.json` 把 `@earendil-works/pi-coding-agent` 与 `typebox` 声明为**可选 peer 依赖**并只在 `devDependencies` 中安装。tarball 约 2.8 MB，安装后无需再拉取 Pi 依赖树。
+
+单文件模式的已知限制：
+
+- 读图缩放不使用 worker 线程，自动回退到进程内 Photon（需要 `dist/photon_rs_bg.wasm`；缺失时图片会被省略并提示 `[Image omitted: ...]`）
+- Pi 的 codemode 沙箱需要 `quickjs-wasi` 的 wasm 与 worker 入口，单文件产物中不可用；仅在 `--extensions` 加载了使用 codemode 的 Pi 扩展时才会涉及
+- 用户 Pi 扩展（`--extensions`）在运行时由 jiti 从用户环境解析，其自身依赖仍需用户安装
 
 ```bash
 npm run pack:smoke   # 构建 → npm pack → 校验包内容 → 临时目录安装 → 运行已安装的 CLI
@@ -142,7 +170,8 @@ npm pack             # 只生成 l3agent-<version>.tgz
 
 `npm run pack:smoke` 是发布前的门禁，会确认：
 
-- tarball 含 `dist/cli.js`、`dist/index.js`、类型声明、`README.md` 和 `LICENSE`
+- tarball 含 `dist/cli.js`、`dist/photon_rs_bg.wasm`、`dist/index.js`、类型声明、`README.md` 和 `LICENSE`
+- 安装后不再出现 `@earendil-works` 运行时依赖（验证单文件自包含）
 - 安装后的包声明 `license: MIT` 且附带 `LICENSE` 文件
 - 测试文件、构建脚本和 workflow 不会泄漏进包
 - `bin` 指向的文件存在且带 shebang
