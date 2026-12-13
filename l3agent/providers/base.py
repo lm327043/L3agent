@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import Any, Generator, Sequence
 
 from ..messages import Message, ToolCall
 
@@ -48,3 +48,20 @@ class Provider(ABC):
             ``{"type": "function", "function": {"name", "description", "parameters"}}``。
             传空序列表示本轮不提供工具。
         """
+
+    def generate_stream(
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[dict[str, Any]],
+    ) -> Generator[str, None, ProviderResponse]:
+        """流式版本：每收到一段文本就 yield 它，结束时 return 完整的 ProviderResponse。
+
+        默认实现退化为一次性调用 generate()，所以只实现了 generate() 的提供方
+        也能用在流式循环里（只是没有增量效果）。要真正边生成边输出，子类覆盖本方法，
+        并用 ``response = yield from provider.generate_stream(...)`` 取回完整结果。
+        Agent 以 return 的完整结果为准（与 generate() 一致），增量只用于边生成边展示。
+        """
+        response = self.generate(messages, tools)
+        if response.text:
+            yield response.text
+        return response
