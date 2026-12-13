@@ -1,5 +1,6 @@
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { type Presenter, type RunSummary, summarizeRun } from "./presenter.js";
+import { diffUsage, snapshotUsage, usageTotals } from "./usage.js";
 
 /** Counts model turns and identifies the first turn beyond the configured budget. */
 export class StepBudget {
@@ -26,7 +27,7 @@ export class StepBudget {
 	}
 }
 
-/** Shared one-shot/REPL prompt execution, including the host-level step budget. */
+/** Shared one-shot/REPL prompt execution, including the host-level step budget and usage. */
 export class PromptRunner {
 	private readonly budget: StepBudget;
 
@@ -41,6 +42,7 @@ export class PromptRunner {
 	async run(prompt: string): Promise<RunSummary> {
 		this.budget.reset();
 		this.presenter.beginPrompt();
+		const before = snapshotUsage(this.session);
 		let abortError: unknown;
 		const unsubscribe = this.session.subscribe((event) => {
 			if (this.budget.observe(event)) {
@@ -56,7 +58,15 @@ export class PromptRunner {
 		}
 		if (abortError) throw abortError;
 
-		let summary = summarizeRun(this.session);
+		// Usage is read after the run settles so retries and tool turns are included.
+		const after = snapshotUsage(this.session);
+		const context = this.session.getContextUsage();
+		let summary: RunSummary = {
+			...summarizeRun(this.session),
+			usage: diffUsage(before, after),
+			sessionUsage: usageTotals(after),
+			...(context ? { context } : {}),
+		};
 		if (this.budget.wasExceeded) {
 			summary = {
 				...summary,

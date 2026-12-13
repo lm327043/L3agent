@@ -1,4 +1,5 @@
-import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSession, AgentSessionEvent, ContextUsage } from "@earendil-works/pi-coding-agent";
+import { formatUsageLine, type UsageTotals } from "./usage.js";
 
 export interface Output {
 	write(chunk: string): unknown;
@@ -10,6 +11,12 @@ export interface RunSummary {
 	errorMessage?: string;
 	warning?: string;
 	sessionId: string;
+	/** Tokens and cost spent by this prompt only. */
+	usage?: UsageTotals;
+	/** Cumulative tokens and cost for the whole session. */
+	sessionUsage?: UsageTotals;
+	/** Context window usage after the prompt settled. */
+	context?: ContextUsage;
 }
 
 export interface SessionDetails {
@@ -52,14 +59,23 @@ export function formatToolArgs(args: unknown, maxLength = 160): string {
 	return rendered.length > maxLength ? `${rendered.slice(0, maxLength - 1)}…` : rendered;
 }
 
+export interface HumanPresenterOptions {
+	/** Print the per-prompt `[usage]` line to stderr. Defaults to true. */
+	showUsage?: boolean;
+}
+
 export class HumanPresenter implements Presenter {
 	private textOpen = false;
 	private wroteText = false;
+	private readonly showUsage: boolean;
 
 	constructor(
 		private readonly stdout: Output = process.stdout,
 		private readonly stderr: Output = process.stderr,
-	) {}
+		options: HumanPresenterOptions = {},
+	) {
+		this.showUsage = options.showUsage ?? true;
+	}
 
 	beginPrompt(): void {
 		this.textOpen = false;
@@ -107,6 +123,9 @@ export class HumanPresenter implements Presenter {
 		if (summary.stopReason === "length") this.stderr.write("Response stopped at the model output limit.\n");
 		if (summary.warning) this.stderr.write(`${summary.warning}\n`);
 		if (summary.errorMessage) this.stderr.write(`Model error: ${summary.errorMessage}\n`);
+		if (this.showUsage && summary.usage) {
+			this.stderr.write(`${formatUsageLine(summary.usage, summary.context)}\n`);
+		}
 	}
 
 	private closeTextLine(): void {
