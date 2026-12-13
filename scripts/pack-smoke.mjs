@@ -116,6 +116,15 @@ try {
 		rmSync(solo, { recursive: true, force: true });
 	}
 
+	// 6. Guard the Pi extension loader wiring in the bundle: jiti must stay external (a static
+	//    import would break standalone runs) and pi's extension aliases must be patched.
+	const bundleSource = readFileSync(cli, "utf8");
+	assert(!/from\s*["']jiti(?:\/static)?["']/.test(bundleSource), "the bundle statically imports jiti");
+	assert(
+		bundleSource.includes('import.meta.resolve("@earendil-works/pi-coding-agent")'),
+		"pi extension aliases are not patched for the bundle layout",
+	);
+
 	console.log(`pack smoke test passed: l3agent@${expectedVersion}`);
 } finally {
 	if (keep) console.log(`workspace kept at ${workspace}`);

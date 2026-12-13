@@ -34,6 +34,84 @@ const inlineVersion = {
 	},
 };
 
+/**
+ * Pi's extension loader builds jiti aliases from its own file location
+ * (`<pi>/dist/core/extensions/loader.js`): `<dir>/../../index.js` for the SDK entry and
+ * `<dir>/pi-ai-extension-view.js` for the pi-ai compat view. Bundled into dist/cli.js those
+ * paths do not exist, so `--extensions` fails with "Cannot find module .../index.js".
+ * Resolve the same files through the installed Pi package instead, and disable the monorepo
+ * workspace probe so the remaining entries use import.meta.resolve from the bundle.
+ */
+const fixExtensionAliases = {
+	name: "fix-extension-aliases",
+	setup(pluginBuild) {
+		pluginBuild.onLoad({ filter: /pi-coding-agent[\\/]dist[\\/]core[\\/]extensions[\\/]loader\.js$/ }, async (args) => {
+			const replacements = [
+				[
+					'const packageIndex = path.resolve(__dirname, "../..", "index.js");',
+					// require.resolve() cannot be used: pi's package exports have no "require" condition.
+					'const packageIndex = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));',
+				],
+				[
+					'const packagesRoot = path.resolve(__dirname, "../../../../");',
+					'const packagesRoot = path.resolve(__dirname, "__l3agent_no_workspace__");',
+				],
+				[
+					'const piAiCompatEntry = path.resolve(__dirname, "pi-ai-extension-view.js");',
+					'const piAiCompatEntry = path.join(path.dirname(packageIndex), "core", "extensions", "pi-ai-extension-view.js");',
+				],
+			];
+			let contents = await readFile(args.path, "utf8");
+			const missing = [];
+			for (const [from, to] of replacements) {
+				if (!contents.includes(from)) {
+					missing.push(from);
+					continue;
+				}
+				contents = contents.replace(from, to);
+			}
+			if (missing.length > 0) {
+				console.warn(
+					`warning: could not patch pi extension aliases (pi upgraded?); --extensions may fail:\n  ${missing.join("\n  ")}`,
+				);
+			}
+			return { contents, loader: "js" };
+		});
+	},
+};
+
+/**
+ * Pi imports jiti lazily (`import("./jiti-loader.js")`) so extensions cost nothing until they are
+ * loaded. esbuild hoists the external `import ... from "jiti"` of that tiny re-export module to the
+ * top of the bundle, which would make every standalone `l3a --version` fail with
+ * ERR_MODULE_NOT_FOUND. Load jiti through createRequire instead: still lazy, and only when an
+ * extension is actually loaded.
+ */
+const lazyJitiLoader = {
+	name: "lazy-jiti-loader",
+	setup(pluginBuild) {
+		pluginBuild.onLoad({ filter: /pi-coding-agent[\\/]dist[\\/]core[\\/]extensions[\\/]jiti(-static)?-loader\.js$/ }, (args) => {
+			if (args.path.includes("jiti-static-loader")) {
+				// Only used for Bun/SEA/PI_BUNDLED_NODE embedded-module mode, which this build never enables.
+				return {
+					contents:
+						'export function createJiti() {\n\tthrow new Error("jiti/static is unavailable in the L3Agent bundle (Pi embedded-module mode is not supported).");\n}\n',
+					loader: "js",
+				};
+			}
+			return {
+				contents: [
+					'import { createRequire as __l3CreateRequire } from "node:module";',
+					"const __l3Require = __l3CreateRequire(import.meta.url);",
+					'export const createJiti = __l3Require("jiti").createJiti;',
+					"",
+				].join("\n"),
+				loader: "js",
+			};
+		});
+	},
+};
+
 const result = await build({
 	absWorkingDir: root,
 	entryPoints: ["src/cli.ts"],
@@ -61,9 +139,11 @@ const result = await build({
 	minify,
 	metafile: true,
 	logLevel: "warning",
-	plugins: [inlineVersion],
-	// Nothing is resolved from the consumer's node_modules at runtime.
-	external: [],
+	plugins: [inlineVersion, fixExtensionAliases, lazyJitiLoader],
+	// jiti stays external: it transforms Pi extensions at runtime and loads its Babel build through
+	// a path relative to its own package, which a bundled jiti cannot resolve. Core CLI behaviour is
+	// unaffected because jiti is only required when extensions are loaded (see lazyJitiLoader).
+	external: ["jiti"],
 });
 
 // Keep the file directly executable: the hashbang must be the very first line, ahead of the banner.

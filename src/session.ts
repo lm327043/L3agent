@@ -10,6 +10,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { findMissingExtensionDependencies, formatExtensionErrors } from "./extension-errors.js";
 import { type CliOptions, parseModelReference } from "./options.js";
 import { createCoreTools } from "./tools.js";
 
@@ -54,6 +55,17 @@ function createSessionManager(options: CliOptions, cwd: string, env: NodeJS.Proc
 export async function openAgent(options: CliOptions, env: NodeJS.ProcessEnv = process.env): Promise<PiAgent> {
 	const cwd = resolve(options.cwd);
 	const agentDir = resolveAgentDir(env);
+	// Pi loads extensions with jiti and resolves pi/typebox entries from disk, which a standalone
+	// copy of the bundle cannot do. Fail with an actionable message instead of an opaque stack.
+	if (options.extensions) {
+		const missing = findMissingExtensionDependencies();
+		if (missing.length > 0) {
+			throw new Error(
+				`--extensions needs packages that are not installed next to this CLI: ${missing.join(", ")}. ` +
+					"Install l3agent with npm so its dependencies are available, or run without --extensions.",
+			);
+		}
+	}
 	const modelRuntime = await createModelRuntime(agentDir);
 
 	try {
@@ -105,6 +117,11 @@ export async function openAgent(options: CliOptions, env: NodeJS.ProcessEnv = pr
 		} catch (error) {
 			session.dispose();
 			throw error;
+		}
+
+		// Pi records extension load failures instead of throwing; report them instead of failing silently.
+		for (const message of formatExtensionErrors(resourceLoader.getExtensions().errors)) {
+			process.stderr.write(`${message}\n`);
 		}
 
 		let closed = false;
