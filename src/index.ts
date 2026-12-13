@@ -15,6 +15,14 @@ export {
 export { type PipedInput, type PromptTarget, readPipedStdin, resolvePrompt } from "./stdin.js";
 export { calculate, createCoreTools, getLocalTime } from "./tools.js";
 export {
+	decideProjectTrust,
+	trustNotice,
+	type DefaultTrust,
+	type TrustDecision,
+	type TrustInputs,
+	type TrustStore,
+} from "./trust.js";
+export {
 	diffUsage,
 	formatContextUsage,
 	formatCost,

@@ -9,6 +9,8 @@ export interface CliOptions {
 	maxSteps: number;
 	readOnly: boolean;
 	extensions: boolean;
+	/** Trust this project's `.pi` resources for this run; undefined keeps the stored or default decision. */
+	trust?: boolean;
 	noSession: boolean;
 	continueSession: boolean;
 	sessionDir?: string;
@@ -116,6 +118,14 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 				break;
 			case "--extensions":
 				options.extensions = true;
+				break;
+			case "--trust":
+				if (options.trust === false) throw new UsageError("--trust and --no-trust cannot be used together");
+				options.trust = true;
+				break;
+			case "--no-trust":
+				if (options.trust === true) throw new UsageError("--trust and --no-trust cannot be used together");
+				options.trust = false;
 				break;
 			case "--no-session":
 				options.noSession = true;

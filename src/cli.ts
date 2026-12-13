@@ -22,6 +22,8 @@ Options:
       --max-steps <n>            Maximum model turns per prompt (default: 20)
       --read-only                Enable only inspection and safe utility tools
       --extensions               Load Pi extensions (they execute in-process)
+      --trust                    Trust this project's .pi resources for this run
+      --no-trust                 Never load this project's .pi resources
   -c, --continue                 Continue the latest L3Agent session for this cwd
       --no-session               Keep conversation history in memory only
       --session-dir <dir>        Override the L3Agent session directory
@@ -106,6 +108,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
 				model: model ? `${model.provider}/${model.id}` : "(none)",
 				thinking: session.thinkingLevel,
 				tools: session.getActiveToolNames(),
+				projectTrusted: agent.projectTrusted,
 			};
 
 			if (target.mode === "interactive") {

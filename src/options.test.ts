@@ -51,6 +51,14 @@ test("parses the stdin and usage switches", () => {
 	assert.equal(options.prompt, "Review");
 });
 
+test("parses the project trust switches", () => {
+	assert.equal(parseArgs([]).trust, undefined);
+	assert.equal(parseArgs(["--trust"]).trust, true);
+	assert.equal(parseArgs(["--no-trust"]).trust, false);
+	assert.throws(() => parseArgs(["--trust", "--no-trust"]), UsageError);
+	assert.throws(() => parseArgs(["--no-trust", "--trust"]), UsageError);
+});
+
 test("rejects invalid arguments", () => {
 	assert.throws(() => parseArgs(["--model"]), UsageError);
 	assert.throws(() => parseArgs(["--thinking", "infinite"]), UsageError);

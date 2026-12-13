@@ -131,6 +131,7 @@ function fakeAgent(session: FakeSession, runtime = new FakeRuntime()): PiAgent &
 	const agent = {
 		session: session as unknown as AgentSession,
 		modelRuntime: runtime as unknown as ModelRuntime,
+		projectTrusted: false,
 		closed: false,
 		close: async (): Promise<void> => {
 			agent.closed = true;
