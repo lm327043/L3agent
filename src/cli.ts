@@ -22,6 +22,7 @@ Options:
       --max-steps <n>            Maximum model turns per prompt (default: 20)
       --read-only                Enable only inspection and safe utility tools
       --extensions               Load Pi extensions (they execute in-process)
+      --no-mcp                   Skip MCP servers, tool search and codemode
       --trust                    Trust this project's .pi resources for this run
       --no-trust                 Never load this project's .pi resources
       --tools <list>             Enable only these tools (comma-separated, repeatable)

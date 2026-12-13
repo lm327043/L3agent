@@ -9,6 +9,8 @@ export interface CliOptions {
 	maxSteps: number;
 	readOnly: boolean;
 	extensions: boolean;
+	/** Skip the built-in MCP integration (`mcp.json` servers, tool search and codemode). */
+	noMcp: boolean;
 	/** Trust this project's `.pi` resources for this run; undefined keeps the stored or default decision. */
 	trust?: boolean;
 	/** Tool allowlist passed to Pi; `+name` / `-name` entries adjust the default selection instead. */
@@ -76,6 +78,7 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 		maxSteps: 20,
 		readOnly: false,
 		extensions: false,
+		noMcp: false,
 		noSession: false,
 		continueSession: false,
 		json: false,
@@ -143,6 +146,9 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 				break;
 			case "--extensions":
 				options.extensions = true;
+				break;
+			case "--no-mcp":
+				options.noMcp = true;
 				break;
 			case "--trust":
 				if (options.trust === false) throw new UsageError("--trust and --no-trust cannot be used together");

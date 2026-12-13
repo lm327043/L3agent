@@ -4,9 +4,13 @@ import {
 	type AgentSession,
 	type CreateAgentSessionOptions,
 	createAgentSession,
+	createCodemodeExtension,
+	createMcpExtension,
+	createToolSearchExtension,
 	DefaultResourceLoader,
 	getAgentDir,
 	hasTrustRequiringProjectResources,
+	type InlineExtension,
 	ModelRuntime,
 	ProjectTrustStore,
 	SessionManager,
@@ -21,6 +25,39 @@ const READ_ONLY_TOOLS = ["read", "grep", "find", "ls", "calculate", "get_time"];
 const HOST_PROMPT = `## L3Agent host instructions
 You are running inside L3Agent, a CLI coding agent built on the Pi SDK.
 Be concise, explain important tool actions, and leave the workspace in a working state.`;
+
+/**
+ * Pi's built-in extensions, registered inline so they load whether or not `--extensions` is given
+ * (that flag only covers extensions from disk). MCP reads `mcp.json` from the agent directory and,
+ * when the project is trusted, `<cwd>/.pi/mcp.json`; tool search loads `deferred` servers' tools on
+ * demand; codemode serves `codemode`-exposed servers. All three register inactive until needed, so
+ * they cost nothing when no server is configured.
+ */
+function createBuiltinExtensions(): InlineExtension[] {
+	return [
+		{ name: "mcp", factory: createMcpExtension(), replaceable: true },
+		{ name: "tool-search", factory: createToolSearchExtension(), replaceable: true },
+		{ name: "codemode", factory: createCodemodeExtension(), replaceable: true },
+	];
+}
+
+/**
+ * Tear the session down the way Pi's own runtime does before process exit: extensions receive
+ * `session_shutdown` while their runner is still valid, so they can release what they hold. An MCP
+ * server's stdio child keeps Node alive, so `session.dispose()` alone (which only invalidates the
+ * runner) would leave the process hanging after a run.
+ */
+async function shutdownSession(session: AgentSession): Promise<void> {
+	try {
+		await session.abort();
+		const runner = session.extensionRunner;
+		if (runner?.hasHandlers("session_shutdown")) {
+			await runner.emit({ type: "session_shutdown", reason: "quit" });
+		}
+	} finally {
+		session.dispose();
+	}
+}
 
 export interface PiAgent {
 	session: AgentSession;
@@ -132,6 +169,7 @@ export async function openAgent(
 			settingsManager,
 			noExtensions: !options.extensions,
 			noThemes: true,
+			...(options.noMcp ? {} : { extensionFactories: createBuiltinExtensions() }),
 			appendSystemPromptOverride: (base) => [...base, HOST_PROMPT],
 		});
 		const trustStore = deps.trustStore ?? new ProjectTrustStore(agentDir);
@@ -173,7 +211,12 @@ export async function openAgent(
 			// A custom CLI is not Pi's TUI. Non-TUI extension mode prevents UI assumptions.
 			await session.bindExtensions({ mode: options.json ? "json" : "print" });
 		} catch (error) {
-			session.dispose();
+			// `session_start` already ran, so a partly bound extension may hold an MCP connection.
+			try {
+				await shutdownSession(session);
+			} catch {
+				// Report the bind failure, not a shutdown failure.
+			}
 			throw error;
 		}
 
@@ -189,8 +232,11 @@ export async function openAgent(
 			close: async () => {
 				if (closed) return;
 				closed = true;
-				session.dispose();
-				await modelRuntime.settleCredentialWrites();
+				try {
+					await shutdownSession(session);
+				} finally {
+					await modelRuntime.settleCredentialWrites();
+				}
 			},
 		};
 	} catch (error) {

@@ -82,6 +82,7 @@ node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能�
     --max-steps <n>         每次提示允许的模型轮次，默认 20，范围 1–1000
     --read-only             只启用检查工具及安全计算/时间工具
     --extensions            加载 Pi 扩展
+    --no-mcp                不加载 MCP 服务器、tool search 与 codemode
     --trust                 本次运行信任该项目的 .pi 资源
     --no-trust              本次运行不加载该项目的 .pi 资源
     --tools <list>          只启用这些工具（逗号分隔，可重复）
@@ -109,6 +110,27 @@ l3a --tools read,grep "只读地看看这个仓库"
 l3a --exclude-tools bash,write "不要执行命令也不要改文件"
 l3a --read-only --exclude-tools read "连读文件也不允许"
 ```
+
+### MCP
+
+内置 MCP 支持默认开启，不需要 `--extensions`。服务器配置与其他 MCP 客户端通用：
+
+- `<agent 目录>/mcp.json`（默认 `~/.pi/agent/mcp.json`，可用 `L3AGENT_AGENT_DIR` 覆盖）
+- 受信任项目的 `<cwd>/.pi/mcp.json`（是否加载遵循上文「项目信任」的规则）
+
+```json
+{
+  "mcpServers": {
+    "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."] }
+  }
+}
+```
+
+- 工具名为 `mcp__<server>__<tool>`，在 `--tools` / `--exclude-tools` 里可用 `mcp__` 前缀控制
+- `exposure` 四档：`codemode`（Pi 的默认，工具只在脚本里可见）、`deferred`（`tool_search` 按需加载）、`direct`（直接声明给模型）、`hidden`（不可达）
+- **单文件产物没有 codemode**：独立拷贝 `dist/cli.js` 运行时，请把服务器的 `exposure` 设为 `deferred` 或 `direct`，否则 `codemode` 档的工具不可用
+- 连接失败或需要登录的服务器会写到 stderr；OAuth 服务器需先在 Pi 里用 `/mcp` 完成登录（凭据存于 agent 目录的 `mcp-auth.json`，L3Agent 共用），L3Agent 本身不提供 `/mcp` 管理命令
+- `--no-mcp` 可整体关闭这套集成（跳过 MCP、tool search 与 codemode）
 
 交互命令：
 
