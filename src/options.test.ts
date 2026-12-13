@@ -9,6 +9,8 @@ test("defaults to an interactive session in the supplied cwd", () => {
 	assert.equal(options.readOnly, false);
 	assert.equal(options.noSession, false);
 	assert.equal(options.maxSteps, 20);
+	assert.equal(options.noStdin, false);
+	assert.equal(options.noUsage, false);
 });
 
 test("parses model, session, safety, and output options", () => {
@@ -42,6 +44,13 @@ test("supports option-like prompt text after --", () => {
 	assert.equal(options.noSession, true);
 });
 
+test("parses the stdin and usage switches", () => {
+	const options = parseArgs(["--no-stdin", "--no-usage", "Review"]);
+	assert.equal(options.noStdin, true);
+	assert.equal(options.noUsage, true);
+	assert.equal(options.prompt, "Review");
+});
+
 test("rejects invalid arguments", () => {
 	assert.throws(() => parseArgs(["--model"]), UsageError);
 	assert.throws(() => parseArgs(["--thinking", "infinite"]), UsageError);
@@ -49,10 +58,15 @@ test("rejects invalid arguments", () => {
 	assert.throws(() => parseArgs(["--max-steps", "0"]), UsageError);
 	assert.throws(() => parseArgs(["--max-steps", "1.5"]), UsageError);
 	assert.throws(() => parseArgs(["--max-steps", "1001"]), UsageError);
-	assert.throws(() => parseArgs(["--json"]), UsageError);
 	assert.throws(() => parseArgs(["--continue", "--no-session"]), UsageError);
 	assert.throws(() => parseArgs(["--no-session", "--session-dir", "/tmp/sessions"]), UsageError);
 	assert.throws(() => parseArgs(["--list-models", "hello"]), UsageError);
+});
+
+test("json without a prompt is accepted here and validated after stdin is read", () => {
+	const options = parseArgs(["--json"]);
+	assert.equal(options.json, true);
+	assert.equal(options.prompt, undefined);
 });
 
 test("splits only the first slash in a model reference", () => {

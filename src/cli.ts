@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
+import { AgentController } from "./controller.js";
 import { parseArgs, UsageError } from "./options.js";
 import { exitCodeForRun, HumanPresenter, JsonPresenter, type RunSummary } from "./presenter.js";
 import { runRepl } from "./repl.js";
-import { PromptRunner } from "./runner.js";
 import { createModelRuntime, openAgent, resolveAgentDir } from "./session.js";
+import { readPipedStdin, resolvePrompt } from "./stdin.js";
 import { VERSION } from "./version.js";
 
 const HELP = `L3Agent ${VERSION} — a CLI coding agent built on the Pi SDK
@@ -25,6 +26,8 @@ Options:
       --no-session               Keep conversation history in memory only
       --session-dir <dir>        Override the L3Agent session directory
       --json                     Emit JSONL events for a one-shot prompt
+      --no-stdin                 Ignore piped stdin
+      --no-usage                 Do not print the per-prompt [usage] line
       --list-models              List authenticated chat models and exit
   -h, --help                     Show this help
   -V, --version                  Show the version
@@ -38,7 +41,12 @@ Examples:
   l3a "Explain this repository"
   l3a --read-only --model anthropic/claude-sonnet-4-6 "Review src/"
   l3a --continue
-  l3a --json --no-session "List the project scripts"`;
+  l3a --json --no-session "List the project scripts"
+  git diff | l3a "Review this diff"
+  cat error.log | l3a --json
+
+Piped stdin is prepended to the prompt; with no prompt it becomes the prompt and
+the run is one-shot. Use --no-stdin to ignore it.`;
 
 async function listModels(json: boolean, env: NodeJS.ProcessEnv): Promise<number> {
 	const runtime = await createModelRuntime(resolveAgentDir(env));
@@ -78,11 +86,15 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
 
 		if (options.listModels) return await listModels(options.json, env);
 
+		const stdin = options.noStdin ? undefined : await readPipedStdin(process.stdin);
+		const target = resolvePrompt({ prompt: options.prompt, stdin, json: options.json });
+
 		const agent = await openAgent(options, env);
+		const presenter = options.json
+			? new JsonPresenter()
+			: new HumanPresenter(process.stdout, process.stderr, { showUsage: !options.noUsage });
+		const controller = new AgentController(options, env, presenter, agent);
 		const { session } = agent;
-		const presenter = options.json ? new JsonPresenter() : new HumanPresenter();
-		const unsubscribe = session.subscribe((event) => presenter.handle(event));
-		const runner = new PromptRunner(session, presenter, options.maxSteps);
 
 		try {
 			if (agent.modelFallbackMessage) process.stderr.write(`${agent.modelFallbackMessage}\n`);
@@ -96,13 +108,13 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
 				tools: session.getActiveToolNames(),
 			};
 
-			if (options.prompt === undefined) {
+			if (target.mode === "interactive") {
 				process.stderr.write(
 					`L3Agent ${VERSION} · ${sessionDetails.model} · thinking: ${sessionDetails.thinking}\n` +
 						`Workspace: ${cwd}\nSession: ${session.sessionFile ?? "in-memory"}\n` +
 						`Tools: ${sessionDetails.tools.join(", ") || "none"}\nType /help for commands.\n\n`,
 				);
-				await runRepl(runner);
+				await runRepl(controller);
 				return 0;
 			}
 
@@ -112,21 +124,20 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
 				if (interrupted) return;
 				interrupted = true;
 				process.stderr.write("\nAborting the active run…\n");
-				void session.abort().catch((error: unknown) => {
+				void controller.session.abort().catch((error: unknown) => {
 					process.stderr.write(`Abort failed: ${error instanceof Error ? error.message : String(error)}\n`);
 				});
 			};
 			process.on("SIGINT", onSigint);
 			let summary: RunSummary;
 			try {
-				summary = await runner.run(options.prompt);
+				summary = await controller.run(target.prompt);
 			} finally {
 				process.off("SIGINT", onSigint);
 			}
 			return interrupted ? 130 : exitCodeForRun(summary);
 		} finally {
-			unsubscribe();
-			await agent.close();
+			await controller.close();
 		}
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);

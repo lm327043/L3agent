@@ -13,6 +13,10 @@ export interface CliOptions {
 	continueSession: boolean;
 	sessionDir?: string;
 	json: boolean;
+	/** Ignore piped stdin even when stdin is not a terminal. */
+	noStdin: boolean;
+	/** Do not print the per-prompt `[usage]` line in human output. */
+	noUsage: boolean;
 	listModels: boolean;
 	help: boolean;
 	version: boolean;
@@ -48,6 +52,8 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 		noSession: false,
 		continueSession: false,
 		json: false,
+		noStdin: false,
+		noUsage: false,
 		listModels: false,
 		help: false,
 		version: false,
@@ -125,6 +131,12 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 			case "--json":
 				options.json = true;
 				break;
+			case "--no-stdin":
+				options.noStdin = true;
+				break;
+			case "--no-usage":
+				options.noUsage = true;
+				break;
 			case "--list-models":
 				options.listModels = true;
 				break;
@@ -147,9 +159,7 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 	if (options.noSession && options.sessionDir) {
 		throw new UsageError("--session-dir has no effect with --no-session");
 	}
-	if (options.json && !options.listModels && options.prompt === undefined) {
-		throw new UsageError("--json requires a one-shot prompt");
-	}
+	// "--json needs a prompt" is checked after piped stdin is read, so `--json` with stdin works.
 	if (options.listModels && options.prompt !== undefined) {
 		throw new UsageError("--list-models cannot be combined with a prompt");
 	}

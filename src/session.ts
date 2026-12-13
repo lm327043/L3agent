@@ -26,6 +26,16 @@ export interface PiAgent {
 	close(): Promise<void>;
 }
 
+/** Optional inputs reused across session replacements such as `/clear`. */
+export interface OpenAgentDeps {
+	modelRuntime?: ModelRuntime;
+}
+
+type ResolvedModel = NonNullable<CreateAgentSessionOptions["model"]>;
+
+/** Extension load failures already written to stderr; a session replacement must not repeat them. */
+const reportedExtensionErrors = new Set<string>();
+
 export function resolveAgentDir(env: NodeJS.ProcessEnv = process.env): string {
 	return resolve(env.L3AGENT_AGENT_DIR ?? env.L3PI_AGENT_DIR ?? getAgentDir());
 }
@@ -43,6 +53,30 @@ export function createModelRuntime(agentDir: string): Promise<ModelRuntime> {
 	});
 }
 
+/** Resolve `provider/model-id` to an authenticated model, or explain what is missing. */
+export async function resolveModel(modelRuntime: ModelRuntime, reference: string): Promise<ResolvedModel> {
+	const { provider, id } = parseModelReference(reference);
+	const model = modelRuntime.getModel(provider, id);
+	if (!model) {
+		throw new Error(`Unknown model: ${reference}. Run "l3a --list-models" to inspect available models.`);
+	}
+	const available = await modelRuntime.getAvailable();
+	if (!available.some((candidate) => candidate.provider === model.provider && candidate.id === model.id)) {
+		throw new Error(
+			`Model ${provider}/${id} has no usable credentials. Authenticate it with Pi or its provider environment variable.`,
+		);
+	}
+	return model;
+}
+
+function reportExtensionErrors(resourceLoader: DefaultResourceLoader): void {
+	for (const message of formatExtensionErrors(resourceLoader.getExtensions().errors)) {
+		if (reportedExtensionErrors.has(message)) continue;
+		reportedExtensionErrors.add(message);
+		process.stderr.write(`${message}\n`);
+	}
+}
+
 function createSessionManager(options: CliOptions, cwd: string, env: NodeJS.ProcessEnv): SessionManager {
 	if (options.noSession) return SessionManager.inMemory(cwd);
 	const sessionDir = resolveSessionDir(options, env);
@@ -52,7 +86,11 @@ function createSessionManager(options: CliOptions, cwd: string, env: NodeJS.Proc
 }
 
 /** Build a fully configured SDK session while keeping all lifecycle ownership explicit. */
-export async function openAgent(options: CliOptions, env: NodeJS.ProcessEnv = process.env): Promise<PiAgent> {
+export async function openAgent(
+	options: CliOptions,
+	env: NodeJS.ProcessEnv = process.env,
+	deps: OpenAgentDeps = {},
+): Promise<PiAgent> {
 	const cwd = resolve(options.cwd);
 	const agentDir = resolveAgentDir(env);
 	// Pi loads extensions with jiti and resolves pi/typebox entries from disk, which a standalone
@@ -66,22 +104,15 @@ export async function openAgent(options: CliOptions, env: NodeJS.ProcessEnv = pr
 			);
 		}
 	}
-	const modelRuntime = await createModelRuntime(agentDir);
+	const modelRuntime = deps.modelRuntime ?? (await createModelRuntime(agentDir));
 
 	try {
 		let model: CreateAgentSessionOptions["model"];
 		if (options.model) {
-			const reference = parseModelReference(options.model);
-			model = modelRuntime.getModel(reference.provider, reference.id);
-			if (!model) {
-				throw new Error(`Unknown model: ${options.model}. Run "l3a --list-models" to inspect available models.`);
-			}
+			model = await resolveModel(modelRuntime, options.model);
 		}
 
 		const available = await modelRuntime.getAvailable();
-		if (model && !available.some((candidate) => candidate.provider === model.provider && candidate.id === model.id)) {
-			throw new Error(`Model ${model.provider}/${model.id} has no usable credentials. Authenticate it with Pi or its provider environment variable.`);
-		}
 		if (!model && available.length === 0) {
 			throw new Error("No authenticated chat models found. Run Pi and use /login, or configure a provider API key first.");
 		}
@@ -120,9 +151,7 @@ export async function openAgent(options: CliOptions, env: NodeJS.ProcessEnv = pr
 		}
 
 		// Pi records extension load failures instead of throwing; report them instead of failing silently.
-		for (const message of formatExtensionErrors(resourceLoader.getExtensions().errors)) {
-			process.stderr.write(`${message}\n`);
-		}
+		reportExtensionErrors(resourceLoader);
 
 		let closed = false;
 		return {

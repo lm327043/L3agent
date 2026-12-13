@@ -17,8 +17,10 @@
 - Pi 内置 `read` / `bash` / `edit` / `write` 等 Coding 工具
 - 安全的 `calculate` / `get_time` Pi `customTools`
 - 可配置 `--max-steps` 模型轮次预算
-- 模型与 thinking level 选择
-- 持久会话、`--continue`、自动压缩及分支感知上下文
+- 模型与 thinking level 选择，交互中可用 `/model`、`/thinking` 切换
+- 管道 stdin 作为提示或上下文（`git diff | l3a "审查这个 diff"`）
+- 每次提示与会话累计的 token / 成本统计（`/cost`、`--no-usage`）
+- 持久会话、`--continue`、`/clear` 新会话、自动压缩及分支感知上下文
 - `--read-only` 检查和 `--no-session` 临时运行
 - 面向自动化的 JSONL 事件流
 - 可编程 TypeScript API，入口为 `src/index.ts`
@@ -84,6 +86,8 @@ node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能�
     --no-session           只在内存中保存历史
     --session-dir <dir>     自定义会话目录
     --json                  为一次性提示输出 JSONL
+    --no-stdin              忽略管道 stdin
+    --no-usage              不打印每次提示的 [usage] 行
     --list-models           列出已认证模型
 ```
 
@@ -92,12 +96,40 @@ node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能�
 | 命令 | 作用 |
 | --- | --- |
 | `/help` | 显示帮助 |
-| `/model` | 查看模型和 thinking level |
+| `/model` | 查看当前模型、thinking level 和可用模型 |
+| `/model <provider/id>` | 在当前会话内切换模型（不写全局默认） |
+| `/thinking` | 查看当前 thinking level 和模型支持的档位 |
+| `/thinking <level>` | 设置 thinking level（按模型能力自动收敛） |
+| `/clear` | 在当前工作目录开启新会话，保留模型与 thinking level |
+| `/cost` | 查看当前会话的 token、成本和上下文占用 |
 | `/tools` | 查看当前启用的工具 |
 | `/session` | 查看会话 ID 和文件 |
 | `/exit`、`/quit` | 退出 |
 
-运行中按 Ctrl+C 中止当前提示；空闲时按 Ctrl+C 或 Ctrl+D 退出。
+未知 `/xxx` 命令会提示 `/help`，不会被当作提示发给模型。运行中按 Ctrl+C 中止当前提示；空闲时按 Ctrl+C 或 Ctrl+D 退出。
+
+### 管道输入
+
+stdin 不是终端时，L3Agent 会读取全部管道内容：
+
+```bash
+git diff | l3a "审查这个 diff"        # 管道内容 + 空行 + 提示
+cat error.log | l3a                   # 管道内容即提示，按一次性模式运行
+cat error.log | l3a --json            # 同上，输出 JSONL
+l3a --no-stdin "忽略管道"             # 明确不读 stdin
+```
+
+管道内容为空或只有空白时视为没有输入；stdin 读取失败时按无输入处理，不会挂起。`--json` 允许提示来自 stdin。
+
+### Token 与成本
+
+每次提示结束后，stderr 会打印一行用量（`--no-usage` 可关闭）：
+
+```text
+[usage] 12,340 in / 1,205 out · cache 8,000r / 0w · $0.0412 · ctx 37.0% (74,000/200,000)
+```
+
+数据来自 Pi 的 `session.getSessionStats()`（聚合并压缩掉的历史，反映实际计费）和 `session.getContextUsage()`。金额是模型目录价估算，个别 provider 上报实际计费时以 provider 为准。交互中 `/cost` 给出会话累计明细。
 
 ### 会话
 
@@ -119,14 +151,26 @@ l3a --json --no-session "列出 package.json 中的 scripts" > events.jsonl
 
 stdout 只包含 JSON 记录：`session_start`、`text`、`tool_start`、`tool_end`、`settled` 和 `result`。诊断信息写入 stderr。最终 `result` 包含完整回答、停止原因和会话 ID；达到轮次预算时 `stopReason` 为 `max_steps`。
 
+`result` 还包含用量字段（`--no-usage` 只影响人类可读输出，JSONL 始终携带）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `usage` | 本次提示消耗的 `input` / `output` / `cacheRead` / `cacheWrite` / `total` token 与 `cost` |
+| `sessionUsage` | 会话累计的同名字段 |
+| `context` | 上下文占用 `{ tokens, contextWindow, percent }`，无法估算时省略 |
+
 ## 架构
 
 ```text
 src/cli.ts        命令入口、进程退出码和信号处理
 src/options.ts    纯参数与模型引用解析
+src/stdin.ts      管道 stdin 读取与一次性/交互判定
 src/session.ts    ModelRuntime、资源、设置、会话和生命周期
-src/runner.ts     一次性/交互共用的提示执行与轮次预算
+src/controller.ts 当前 agent、订阅与提示执行的唯一持有者（/clear 换会话）
+src/runner.ts     一次性/交互共用的提示执行、轮次预算与用量差值
 src/repl.ts       交互输入与本地命令
+src/repl-commands.ts  REPL 行的纯解析
+src/usage.ts      token / 成本快照、差值与格式化
 src/presenter.ts  人类可读输出与 JSONL 事件
 src/tools.ts      安全计算、本地时间及 Pi customTools
 src/index.ts      可编程公共 API

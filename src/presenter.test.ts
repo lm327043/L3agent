@@ -73,6 +73,38 @@ test("JSON output is newline-delimited and contains the final result", () => {
 	assert.deepEqual(records.at(-1), { type: "result", ...summary });
 });
 
+test("human output reports usage on stderr and can be silenced", () => {
+	const usage = { input: 100, output: 20, cacheRead: 5, cacheWrite: 1, total: 126, cost: 0.5 };
+	const context = { tokens: 74_000, contextWindow: 200_000, percent: 37 };
+	const withUsage = new MemoryOutput();
+	new HumanPresenter(new MemoryOutput(), withUsage).finish({ ...summary, usage, sessionUsage: usage, context });
+	assert.match(withUsage.value, /\[usage\] 100 in \/ 20 out · cache 5r \/ 1w · \$0\.5000 · ctx 37\.0%/);
+
+	const silent = new MemoryOutput();
+	new HumanPresenter(new MemoryOutput(), silent, { showUsage: false }).finish({ ...summary, usage });
+	assert.equal(silent.value, "");
+
+	const withoutUsage = new MemoryOutput();
+	new HumanPresenter(new MemoryOutput(), withoutUsage).finish(summary);
+	assert.equal(withoutUsage.value, "");
+});
+
+test("JSON result carries usage fields without dropping existing ones", () => {
+	const stdout = new MemoryOutput();
+	const presenter = new JsonPresenter(stdout);
+	const usage = { input: 100, output: 20, cacheRead: 5, cacheWrite: 1, total: 126, cost: 0.5 };
+	presenter.beginPrompt();
+	presenter.finish({ ...summary, usage, sessionUsage: usage });
+	const record = JSON.parse(stdout.value.trim()) as Record<string, unknown>;
+	assert.equal(record.type, "result");
+	assert.equal(record.text, "Hello");
+	assert.equal(record.stopReason, "stop");
+	assert.equal(record.sessionId, "session-1");
+	assert.deepEqual(record.usage, usage);
+	assert.deepEqual(record.sessionUsage, usage);
+	assert.equal("context" in record, false);
+});
+
 test("tool argument summaries are bounded", () => {
 	const rendered = formatToolArgs({ value: "x".repeat(500) });
 	assert.equal(rendered.length, 160);
