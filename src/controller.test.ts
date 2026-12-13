@@ -87,6 +87,25 @@ class FakeSession {
 		return { tokens: 100, contextWindow: 1_000, percent: 10 };
 	}
 
+	isCompacting = false;
+	compactionInstructions: Array<string | undefined> = [];
+	bashCalls: Array<{ command: string; excludeFromContext?: boolean }> = [];
+
+	async compact(instructions?: string) {
+		this.compactionInstructions.push(instructions);
+		return { summary: "summary", firstKeptEntryId: "entry-1", tokensBefore: 48_000, estimatedTokensAfter: 9_500 };
+	}
+
+	async executeBash(
+		command: string,
+		onChunk?: (chunk: string) => void,
+		options?: { excludeFromContext?: boolean },
+	) {
+		this.bashCalls.push({ command, ...(options ?? {}) });
+		onChunk?.("chunk\n");
+		return { output: "chunk\n", exitCode: 0, cancelled: false, truncated: false };
+	}
+
 	dispose(): void {
 		this.closed = true;
 	}
@@ -268,4 +287,38 @@ test("closing unsubscribes and disposes the agent", async () => {
 test("models are listed as provider/id references", async () => {
 	const { controller } = controllerWith(fakeAgent(new FakeSession()), failingOpen);
 	assert.deepEqual(await controller.listModels(), ["anthropic/claude-sonnet-4-6", "openai/gpt-5"]);
+});
+
+test("compaction runs on demand and reports the size change", async () => {
+	const session = new FakeSession();
+	const { controller } = controllerWith(fakeAgent(session), failingOpen);
+
+	const report = await controller.compact("keep the API decisions");
+
+	assert.equal(report, "Compacted 48,000 → 9,500 tokens · ctx 10.0% (100/1,000)");
+	assert.deepEqual(session.compactionInstructions, ["keep the API decisions"]);
+});
+
+test("compaction refuses to start while one is running", async () => {
+	const session = new FakeSession();
+	session.isCompacting = true;
+	const { controller } = controllerWith(fakeAgent(session), failingOpen);
+
+	await assert.rejects(() => controller.compact(), /already in progress/);
+	assert.deepEqual(session.compactionInstructions, []);
+});
+
+test("bash runs through the session and streams its output", async () => {
+	const session = new FakeSession();
+	const { controller } = controllerWith(fakeAgent(session), failingOpen);
+	const chunks: string[] = [];
+
+	const result = await controller.executeBash("git status", {
+		excludeFromContext: true,
+		onChunk: (chunk) => chunks.push(chunk),
+	});
+
+	assert.deepEqual(chunks, ["chunk\n"]);
+	assert.equal(result.exitCode, 0);
+	assert.deepEqual(session.bashCalls, [{ command: "git status", excludeFromContext: true }]);
 });

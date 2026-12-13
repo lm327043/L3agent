@@ -21,6 +21,8 @@
 - 管道 stdin 作为提示或上下文（`git diff | l3a "审查这个 diff"`）
 - 每次提示与会话累计的 token / 成本统计（`/cost`、`--no-usage`）
 - 持久会话、`--continue`、`/clear` 新会话、自动压缩及分支感知上下文
+- 手动 `/compact` 压缩、`/skills` 列表、`/skill:<name>` 等技能与扩展命令透传
+- `!command` 直接执行 shell（`!!command` 不计入上下文）
 - `--read-only` 检查和 `--no-session` 临时运行
 - 面向自动化的 JSONL 事件流
 - 可编程 TypeScript API，入口为 `src/index.ts`
@@ -142,12 +144,20 @@ l3a --read-only --exclude-tools read "连读文件也不允许"
 | `/thinking` | 查看当前 thinking level 和模型支持的档位 |
 | `/thinking <level>` | 设置 thinking level（按模型能力自动收敛） |
 | `/clear` | 在当前工作目录开启新会话，保留模型与 thinking level |
+| `/compact [focus]` | 立即压缩历史，可给摘要一句重点提示；返回压缩前后的 token 数 |
 | `/cost` | 查看当前会话的 token、成本和上下文占用 |
 | `/tools` | 查看当前启用的工具 |
+| `/skills` | 列出已安装技能及其调用方式 |
 | `/session` | 查看会话 ID 和文件 |
 | `/exit`、`/quit` | 退出 |
 
-未知 `/xxx` 命令会提示 `/help`，不会被当作提示发给模型。运行中按 Ctrl+C 中止当前提示；空闲时按 Ctrl+C 或 Ctrl+D 退出。
+除此之外：
+
+- **斜杠透传**：`/skill:<name>` 调用已安装技能，`/<name>` 命中提示模板或扩展命令时同样交给 Pi 处理；三者都未命中的 `/xxx` 只提示 `/help`，不会当成提示发给模型
+- **`!command`**：直接执行 shell 命令并流式输出，结果计入上下文；`!!command` 执行但不计入上下文（与 Pi 的约定一致）
+- `[compacting: manual]` 与压缩结果行由 Pi 的压缩事件驱动；历史里没有可切分的消息段时，Pi 会回 `Nothing to compact (session too small)`，这不是错误
+
+运行中按 Ctrl+C 中止当前提示；空闲时按 Ctrl+C 或 Ctrl+D 退出。
 
 ### 管道输入
 
