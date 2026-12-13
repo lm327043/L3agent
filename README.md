@@ -4,6 +4,12 @@
 
 基于 **Pi SDK** 的长期维护型 CLI Coding Agent。仓库只包含 TypeScript 实现，直接使用 Pi 的 Agent 循环、模型与认证体系、内置工具、会话持久化、自动重试和上下文压缩。
 
+包名是 `l3agent`，安装后的命令名是 **`l3a`**。
+
+- 仓库：<https://github.com/lm327043/L3agent>
+- 问题反馈：<https://github.com/lm327043/L3agent/issues>
+- 许可证：MIT（见 [LICENSE](./LICENSE)）
+
 ## 功能
 
 - 一次性命令与交互式终端
@@ -25,7 +31,7 @@
 默认复用 Pi 的 agent 目录，包括 `auth.json`、`models.json`、设置、技能、提示模板和上下文文件。可以先运行 `pi`，通过 `/login` 完成认证；也可以配置 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY` 等 Provider 环境变量。
 
 ```bash
-l3agent --list-models
+l3a --list-models
 ```
 
 如需隔离配置，设置 `L3AGENT_AGENT_DIR` 指向另一个 Pi 兼容配置目录。
@@ -46,12 +52,12 @@ node dist/cli.js --list-models
 ```bash
 npm link
 
-l3agent "这个项目是做什么的？"
-l3agent --model anthropic/claude-sonnet-4-6 --thinking high
-l3agent --continue
+l3a "这个项目是做什么的？"
+l3a --model anthropic/claude-sonnet-4-6 --thinking high
+l3a --continue
 ```
 
-`l3pi` 暂时保留为同一命令的过渡别名。
+`bin` 只暴露 `l3a` 一个命令；早先的 `l3agent` / `l3pi` 命令名不再提供。配置仍沿用 `L3AGENT_*` 环境变量和 `~/.l3agent/sessions` 会话目录，不受命令名变化影响。
 
 ## CLI
 
@@ -86,9 +92,9 @@ l3agent --continue
 默认保存在 `~/.l3agent/sessions`，按工作目录选择最近会话：
 
 ```bash
-l3agent --continue "继续上一个任务"
-l3agent --session-dir /path/to/sessions
-l3agent --no-session "不要写入会话文件"
+l3a --continue "继续上一个任务"
+l3a --session-dir /path/to/sessions
+l3a --no-session "不要写入会话文件"
 ```
 
 旧环境变量 `L3PI_AGENT_DIR` 和 `L3PI_SESSION_DIR` 仍兼容；新名称分别为 `L3AGENT_AGENT_DIR` 和 `L3AGENT_SESSION_DIR`。
@@ -96,7 +102,7 @@ l3agent --no-session "不要写入会话文件"
 ### JSONL 自动化
 
 ```bash
-l3agent --json --no-session "列出 package.json 中的 scripts" > events.jsonl
+l3a --json --no-session "列出 package.json 中的 scripts" > events.jsonl
 ```
 
 stdout 只包含 JSON 记录：`session_start`、`text`、`tool_start`、`tool_end`、`settled` 和 `result`。诊断信息写入 stderr。最终 `result` 包含完整回答、停止原因和会话 ID；达到轮次预算时 `stopReason` 为 `max_steps`。
@@ -123,7 +129,39 @@ npm run check
 npm test
 ```
 
-测试使用 Node 内置测试运行器，不调用真实模型。CI 在 Node.js 22.19 和 24 上执行依赖安装、TypeScript 严格检查及完整测试。
+测试使用 Node 内置测试运行器，不调用真实模型。CI 在 Node.js 22.19 和 24 上执行依赖安装、TypeScript 严格检查及完整测试，并额外执行一次打包冒烟测试。
+
+## 打包与发布
+
+产物是一个标准 npm tarball，只包含 `dist/`（不含测试产物）、`src/`（供 source map 调试）、`README.md`、`LICENSE` 和 `package.json`。项目以 **MIT** 许可发布（`package.json` 的 `license` 字段为 `MIT`，版权人见根目录 `LICENSE`）。
+
+```bash
+npm run pack:smoke   # 构建 → npm pack → 校验包内容 → 临时目录安装 → 运行已安装的 CLI
+npm pack             # 只生成 l3agent-<version>.tgz
+```
+
+`npm run pack:smoke` 是发布前的门禁，会确认：
+
+- tarball 含 `dist/cli.js`、`dist/index.js`、类型声明、`README.md` 和 `LICENSE`
+- 安装后的包声明 `license: MIT` 且附带 `LICENSE` 文件
+- 测试文件、构建脚本和 workflow 不会泄漏进包
+- `bin` 指向的文件存在且带 shebang
+- 安装后的 `l3a --version` 与 `package.json` 版本一致
+
+版本号只在 `package.json` 维护，CLI 通过 `src/version.ts` 读取，并有测试防止漂移。
+
+发布流程（`.github/workflows/release.yml`）：推送 `v<version>` 标签后，先执行检查、测试和打包冒烟测试，校验标签与 `package.json` 版本一致，上传 tarball 为构件；随后在配置了 `NPM_TOKEN` secret 时执行 `npm publish --provenance`，并创建 GitHub Release。仓库名未加 `private` 字段即可发布，若不希望对外发布请恢复 `"private": true`。
+
+安装发布包：
+
+```bash
+npm install -g l3agent
+l3a "解释这个仓库"
+
+npx --package l3agent l3a "解释这个仓库"
+```
+
+npm 包页面会通过 `package.json` 的 `repository` / `homepage` / `bugs` 字段链接到 GitHub 仓库、README 和 issue 列表。
 
 ## 安全
 

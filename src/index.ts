@@ -3,3 +3,4 @@ export { HumanPresenter, JsonPresenter, exitCodeForRun, summarizeRun, type Prese
 export { PromptRunner, StepBudget } from "./runner.js";
 export { createModelRuntime, openAgent, resolveAgentDir, resolveSessionDir, type PiAgent } from "./session.js";
 export { calculate, createCoreTools, getLocalTime } from "./tools.js";
+export { VERSION } from "./version.js";

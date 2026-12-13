@@ -62,7 +62,7 @@ export async function openAgent(options: CliOptions, env: NodeJS.ProcessEnv = pr
 			const reference = parseModelReference(options.model);
 			model = modelRuntime.getModel(reference.provider, reference.id);
 			if (!model) {
-				throw new Error(`Unknown model: ${options.model}. Run "l3agent --list-models" to inspect available models.`);
+				throw new Error(`Unknown model: ${options.model}. Run "l3a --list-models" to inspect available models.`);
 			}
 		}
 

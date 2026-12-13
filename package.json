@@ -1,9 +1,26 @@
 {
   "name": "l3agent",
   "version": "0.2.0",
-  "private": true,
   "description": "A maintainable CLI coding agent powered by the Pi SDK",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lm327043/L3agent.git"
+  },
+  "homepage": "https://github.com/lm327043/L3agent#readme",
+  "bugs": {
+    "url": "https://github.com/lm327043/L3agent/issues"
+  },
   "type": "module",
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "!dist/**/*.test.*",
+    "src/**/*.ts",
+    "!src/**/*.test.ts",
+    "README.md"
+  ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -13,17 +30,24 @@
     }
   },
   "bin": {
-    "l3agent": "dist/cli.js",
-    "l3pi": "dist/cli.js"
+    "l3a": "dist/cli.js"
   },
   "engines": {
     "node": ">=22.19.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "clean": "node scripts/clean.mjs",
+    "build": "npm run clean && tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/*.test.js",
-    "start": "node dist/cli.js"
+    "start": "node dist/cli.js",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run check && npm test",
+    "pack:smoke": "node scripts/pack-smoke.mjs"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0",
