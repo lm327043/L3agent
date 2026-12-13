@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { ContextUsage, SessionStats } from "@earendil-works/pi-coding-agent";
 import {
 	diffUsage,
+	formatCompaction,
 	formatContextUsage,
 	formatCost,
 	formatTokens,
@@ -115,6 +116,16 @@ test("usage line appends context when it is known", () => {
 	assert.equal(
 		formatUsageLine(totals, context),
 		"[usage] 100 in / 20 out · cache 5r / 1w · $0.5000 · ctx 37.0% (74,000/200,000)",
+	);
+});
+
+test("compaction line reports the size change and the context left", () => {
+	assert.equal(formatCompaction(48_000, 9_500), "Compacted 48,000 → 9,500 tokens");
+	// Pi only reports the estimate when the summarizer provided one.
+	assert.equal(formatCompaction(48_000, undefined), "Compacted 48,000 tokens");
+	assert.equal(
+		formatCompaction(48_000, 9_500, { tokens: 9_500, contextWindow: 200_000, percent: 4.75 }),
+		"Compacted 48,000 → 9,500 tokens · ctx 4.8% (9,500/200,000)",
 	);
 });
 

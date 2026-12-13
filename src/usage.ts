@@ -116,6 +116,19 @@ export function formatUsageLine(usage: UsageTotals, context?: ContextUsage): str
 	return `[usage] ${formatUsage(usage)}${contextText ? ` · ${contextText}` : ""}`;
 }
 
+/**
+ * One line for the interactive /compact command. The estimate is optional because Pi only knows
+ * the post-compaction size when the summarizer reported it.
+ */
+export function formatCompaction(tokensBefore: number, tokensAfter: number | undefined, context?: ContextUsage): string {
+	const saved =
+		tokensAfter === undefined
+			? `${formatTokens(tokensBefore)} tokens`
+			: `${formatTokens(tokensBefore)} → ${formatTokens(tokensAfter)} tokens`;
+	const contextText = formatContextUsage(context);
+	return `Compacted ${saved}${contextText ? ` · ${contextText}` : ""}`;
+}
+
 /** Multi-line report for the interactive /cost command. */
 export function formatUsageReport(snapshot: UsageSnapshot, context?: ContextUsage): string {
 	const { counts } = snapshot;

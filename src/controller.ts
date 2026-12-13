@@ -3,7 +3,10 @@ import { type CliOptions, type ThinkingLevel } from "./options.js";
 import type { Presenter, RunSummary } from "./presenter.js";
 import { PromptRunner } from "./runner.js";
 import { openAgent, type OpenAgentDeps, type PiAgent, resolveModel } from "./session.js";
-import { formatUsageReport, snapshotUsage } from "./usage.js";
+import { formatCompaction, formatUsageReport, snapshotUsage } from "./usage.js";
+
+/** Pi does not export the bash result from its package root; derive it from the session method. */
+type BashResult = Awaited<ReturnType<AgentSession["executeBash"]>>;
 
 export type OpenAgentFn = (
 	options: CliOptions,
@@ -86,6 +89,29 @@ export class AgentController {
 
 	usageReport(): string {
 		return formatUsageReport(snapshotUsage(this.session), this.session.getContextUsage());
+	}
+
+	/**
+	 * Compact on demand instead of waiting for Pi's automatic threshold. `compact()` aborts the
+	 * current operation first, so this is only offered while a run is not in flight.
+	 */
+	async compact(instructions?: string): Promise<string> {
+		if (this.session.isCompacting) throw new Error("A compaction is already in progress.");
+		const result = await this.session.compact(instructions);
+		return formatCompaction(result.tokensBefore, result.estimatedTokensAfter, this.session.getContextUsage());
+	}
+
+	/**
+	 * Run a shell command through the session, which records the result in history (unless
+	 * `excludeFromContext`) so the model sees it on the next turn.
+	 */
+	async executeBash(
+		command: string,
+		options: { excludeFromContext?: boolean; onChunk?: (chunk: string) => void } = {},
+	): Promise<BashResult> {
+		return this.session.executeBash(command, options.onChunk, {
+			...(options.excludeFromContext ? { excludeFromContext: true } : {}),
+		});
 	}
 
 	/**
