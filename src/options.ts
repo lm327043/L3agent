@@ -2,6 +2,12 @@ export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhig
 
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
+export type DaemonCommand = "run" | "start" | "stop" | "status";
+
+const DAEMON_COMMANDS: readonly DaemonCommand[] = ["run", "start", "stop", "status"];
+
+export const DEFAULT_IDLE_TIMEOUT_MINUTES = 30;
+
 export interface CliOptions {
 	cwd: string;
 	model?: string;
@@ -29,6 +35,14 @@ export interface CliOptions {
 	help: boolean;
 	version: boolean;
 	prompt?: string;
+	/** Set when invoked as `l3a daemon <command>`. */
+	daemonCommand?: DaemonCommand;
+	/** Skip the daemon and run in-process even when one is reachable. */
+	local: boolean;
+	/** Require daemon execution; fail instead of falling back to a local process. */
+	viaDaemon: boolean;
+	/** Daemon idle-session retention. */
+	idleTimeoutMs: number;
 }
 
 export class UsageError extends Error {
@@ -87,12 +101,24 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 		listModels: false,
 		help: false,
 		version: false,
+		local: false,
+		viaDaemon: false,
+		idleTimeoutMs: DEFAULT_IDLE_TIMEOUT_MINUTES * 60_000,
 	};
+	let args = argv;
+	if (argv[0] === "daemon") {
+		const command = argv[1] as DaemonCommand | undefined;
+		if (!command || !DAEMON_COMMANDS.includes(command)) {
+			throw new UsageError("Usage: l3a daemon run|start|stop|status");
+		}
+		options.daemonCommand = command;
+		args = argv.slice(2);
+	}
 	const promptParts: string[] = [];
 	let positionalOnly = false;
 
-	for (let index = 0; index < argv.length; index += 1) {
-		const arg = argv[index]!;
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index]!;
 		if (positionalOnly) {
 			promptParts.push(arg);
 			continue;
@@ -113,17 +139,17 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 				break;
 			case "-C":
 			case "--cwd":
-				options.cwd = valueAfter(argv, index, arg);
+				options.cwd = valueAfter(args, index, arg);
 				index += 1;
 				break;
 			case "-m":
 			case "--model":
-				options.model = valueAfter(argv, index, arg);
+				options.model = valueAfter(args, index, arg);
 				index += 1;
 				break;
 			case "-t":
 			case "--thinking": {
-				const value = valueAfter(argv, index, arg);
+				const value = valueAfter(args, index, arg);
 				if (!isThinkingLevel(value)) {
 					throw new UsageError(`Invalid thinking level "${value}". Choose: ${THINKING_LEVELS.join(", ")}`);
 				}
@@ -132,7 +158,7 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 				break;
 			}
 			case "--max-steps": {
-				const value = valueAfter(argv, index, arg);
+				const value = valueAfter(args, index, arg);
 				const maxSteps = Number(value);
 				if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 1000) {
 					throw new UsageError("--max-steps must be an integer between 1 and 1000");
@@ -159,11 +185,11 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 				options.trust = false;
 				break;
 			case "--tools":
-				options.tools = appendList(options.tools, valueAfter(argv, index, arg), arg);
+				options.tools = appendList(options.tools, valueAfter(args, index, arg), arg);
 				index += 1;
 				break;
 			case "--exclude-tools":
-				options.excludeTools = appendList(options.excludeTools, valueAfter(argv, index, arg), arg);
+				options.excludeTools = appendList(options.excludeTools, valueAfter(args, index, arg), arg);
 				index += 1;
 				break;
 			case "--no-session":
@@ -174,7 +200,7 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 				options.continueSession = true;
 				break;
 			case "--session-dir":
-				options.sessionDir = valueAfter(argv, index, arg);
+				options.sessionDir = valueAfter(args, index, arg);
 				index += 1;
 				break;
 			case "--json":
@@ -186,6 +212,22 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 			case "--no-usage":
 				options.noUsage = true;
 				break;
+			case "--local":
+				options.local = true;
+				break;
+			case "--daemon":
+				options.viaDaemon = true;
+				break;
+			case "--idle-timeout": {
+				const value = valueAfter(args, index, arg);
+				const minutes = Number(value);
+				if (!Number.isSafeInteger(minutes) || minutes < 0 || minutes > 10_080) {
+					throw new UsageError("--idle-timeout must be whole minutes between 0 (never reap) and 10080");
+				}
+				options.idleTimeoutMs = minutes * 60_000;
+				index += 1;
+				break;
+			}
 			case "--list-models":
 				options.listModels = true;
 				break;
@@ -201,6 +243,12 @@ export function parseArgs(argv: readonly string[], defaultCwd = process.cwd()): 
 		const prompt = promptParts.join(" ");
 		if (prompt.trim().length === 0) throw new UsageError("The prompt cannot be empty");
 		options.prompt = prompt;
+	}
+	if (options.local && options.viaDaemon) {
+		throw new UsageError("--local and --daemon cannot be used together");
+	}
+	if (options.daemonCommand && options.prompt !== undefined) {
+		throw new UsageError("The daemon subcommand does not take a prompt");
 	}
 	if (options.noSession && options.continueSession) {
 		throw new UsageError("--no-session and --continue cannot be used together");

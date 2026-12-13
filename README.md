@@ -13,6 +13,7 @@
 ## 功能
 
 - 一次性命令与交互式终端
+- 常驻守护进程：一次性提示自动转发、按配置复用会话，免每次启动开销
 - 文本流式输出、工具调用状态及自动重试事件
 - Pi 内置 `read` / `bash` / `edit` / `write` 等 Coding 工具
 - 安全的 `calculate` / `get_time` Pi `customTools`
@@ -93,10 +94,15 @@ node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能�
     --no-session           只在内存中保存历史
     --session-dir <dir>     自定义会话目录
     --json                  为一次性提示输出 JSONL
+    --local                 即使守护进程在运行也在本进程执行
+    --daemon                强制走守护进程，未运行则报错
+    --idle-timeout <分钟>   守护进程空闲会话回收时间，0 表示不回收（默认 30）
     --no-stdin              忽略管道 stdin
     --no-usage              不打印每次提示的 [usage] 行
     --list-models           列出已认证模型
 ```
+
+守护进程子命令：`l3a daemon start`（后台启动）、`l3a daemon stop`、`l3a daemon status`（未运行时退出码 1）、`l3a daemon run`（前台运行，供调试或服务管理器托管）。详见「守护进程」一节。
 
 ### 工具策略
 
@@ -210,6 +216,37 @@ stdout 只包含 JSON 记录：`session_start`、`text`、`tool_start`、`tool_e
 | `sessionUsage` | 会话累计的同名字段 |
 | `context` | 上下文占用 `{ tokens, contextWindow, percent }`，无法估算时省略 |
 
+## 守护进程
+
+L3Agent 可以作为常驻守护进程运行，一次性提示默认优先转发给它，避免每次提示都重新加载 SDK、MCP 和会话的开销：
+
+```bash
+l3a daemon start        # 后台启动（detached），返回时守护进程已就绪
+l3a daemon status       # pid、版本、运行时长、缓存会话数；未运行时退出码 1
+l3a daemon stop         # 优雅停止（IPC shutdown，超时后按 pid 终止）
+l3a daemon run          # 前台运行，日志直接打到 stderr，适合 systemd 等服务管理器
+
+l3a "解释这个仓库"           # 守护进程在运行 → 转发；不在运行 → 自动回退到本进程
+l3a --daemon "解释这个仓库"   # 强制走守护进程，未运行则报错
+l3a --local "解释这个仓库"    # 强制本进程执行
+```
+
+行为约定：
+
+- **会话复用**：守护进程按配置指纹（cwd、模型、thinking、工具策略、只读、会话选项等）缓存会话；相同配置的后续提示复用同一会话，`sessionUsage` 持续累计，等价于始终开着 `--continue`。不同配置各自独立会话
+- **串行与并行**：同一会话上的提示排队串行执行；不同会话之间互不影响
+- **空闲回收**：会话默认空闲 30 分钟后关闭（`--idle-timeout`，0 表示不回收）；`daemon stop` 会关闭全部会话
+- **输出一致**：守护进程无损转发 `AgentSessionEvent`，客户端用本地同一套 presenter 渲染，人类输出与 `--json` JSONL（含 `session_start`、`result`、usage 字段）与本进程运行一致
+- **中断**：客户端 Ctrl+C 断开连接，守护进程会中止该请求的会话运行
+- **交互式 REPL 不转发**：`l3a` 无提示词进入的交互模式始终在本进程运行（斜杠命令、readline 都是宿主侧行为）
+- **凭据**：守护进程使用启动它时的环境与 Pi 认证目录；之后修改 API key / `auth.json` 需要 `l3a daemon stop && l3a daemon start` 才会生效
+
+进程与通信：
+
+- 端点是本机 IPC：Windows 为命名管道（`\\.\pipe\l3agent-<hash>`），其他平台为 Unix socket（权限 0600），不接受网络连接；协议为 JSONL，记录类型有 `prompt` / `ping` / `shutdown` 请求与 `hello` / `event` / `result` / `pong` / `error` 响应
+- 状态目录默认 `~/.l3agent/daemon`（可用 `L3AGENT_DAEMON_DIR` 覆盖），包含端点、`daemon.json`（pid、端点、启动时间）和 `daemon.log`（`daemon start` 的 stdout/stderr）
+- 目录或端点按状态目录隔离，多套配置互不影响；重复 `daemon start` / `daemon run` 会检测到已有实例，不会起第二个
+
 ## 架构
 
 ```text
@@ -223,6 +260,11 @@ src/repl.ts       交互输入与本地命令
 src/repl-commands.ts  REPL 行的纯解析
 src/usage.ts      token / 成本快照、差值与格式化
 src/presenter.ts  人类可读输出与 JSONL 事件
+src/daemon/protocol.ts  IPC 请求/响应记录与会话配置指纹
+src/daemon/paths.ts     端点、状态文件与日志路径
+src/daemon/server.ts    IPC 服务、会话缓存、串行执行与空闲回收
+src/daemon/client.ts    连接、无损事件转发与 ping/shutdown
+src/daemon/lifecycle.ts daemon run / start / stop / status
 src/tools.ts      安全计算、本地时间及 Pi customTools
 src/index.ts      可编程公共 API
 scripts/build.mjs esbuild 单文件打包（内联 Pi SDK，jiti 外置 + Pi 扩展 alias 补丁）
