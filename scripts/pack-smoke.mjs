@@ -6,7 +6,7 @@
 //   --pack-destination <dir>    write the tarball to <dir> (default: a temp dir)
 // When GITHUB_OUTPUT is set, `tarball=<path>` is appended to it.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -79,12 +79,12 @@ try {
 	run(npm, ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarballPath], workspace);
 
 	const installed = join(workspace, "node_modules", "l3agent");
-	// The CLI bundle inlines the Pi SDK, so a consumer install must not pull it in again.
-	assert(
-		!existsSync(join(workspace, "node_modules", "@earendil-works")),
-		"the installed package still depends on @earendil-works at runtime",
-	);
 	const manifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
+	// The library entry (dist/index.js) is not bundled, so consumers must still get the SDK.
+	assert(
+		manifest.dependencies?.["@earendil-works/pi-coding-agent"] !== undefined,
+		"the installed package no longer declares the Pi SDK as a dependency",
+	);
 	assert(manifest.license === "MIT", `installed package declares license "${manifest.license}", expected MIT`);
 	assert(existsSync(join(installed, "LICENSE")), "installed package has no LICENSE file");
 	for (const [name, target] of Object.entries(manifest.bin ?? {})) {
@@ -101,6 +101,29 @@ try {
 	assert(version.stdout.trim() === expectedVersion, `--version printed "${version.stdout.trim()}", expected ${expectedVersion}`);
 	const help = run(process.execPath, [cli, "--help"], workspace);
 	assert(help.stdout.includes(binName), `--help output does not mention the bin name ${binName}`);
+
+	// 5. The bundled CLI must run on its own, outside the installed dependency tree.
+	const solo = mkdtempSync(join(tmpdir(), "l3agent-solo-"));
+	try {
+		copyFileSync(cli, join(solo, "cli.mjs"));
+		copyFileSync(join(installed, "dist", "photon_rs_bg.wasm"), join(solo, "photon_rs_bg.wasm"));
+		const soloVersion = run(process.execPath, [join(solo, "cli.mjs"), "--version"], solo);
+		assert(
+			soloVersion.stdout.trim() === expectedVersion,
+			`standalone bundle printed "${soloVersion.stdout.trim()}", expected ${expectedVersion}`,
+		);
+	} finally {
+		rmSync(solo, { recursive: true, force: true });
+	}
+
+	// 6. Guard the Pi extension loader wiring in the bundle: jiti must stay external (a static
+	//    import would break standalone runs) and pi's extension aliases must be patched.
+	const bundleSource = readFileSync(cli, "utf8");
+	assert(!/from\s*["']jiti(?:\/static)?["']/.test(bundleSource), "the bundle statically imports jiti");
+	assert(
+		bundleSource.includes('import.meta.resolve("@earendil-works/pi-coding-agent")'),
+		"pi extension aliases are not patched for the bundle layout",
+	);
 
 	console.log(`pack smoke test passed: l3agent@${expectedVersion}`);
 } finally {
