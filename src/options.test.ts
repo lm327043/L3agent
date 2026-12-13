@@ -59,6 +59,22 @@ test("parses the project trust switches", () => {
 	assert.throws(() => parseArgs(["--no-trust", "--trust"]), UsageError);
 });
 
+test("collects tool lists from comma-separated and repeated flags", () => {
+	assert.deepEqual(parseArgs(["--tools", "read, grep", "--tools", "find"]).tools, ["read", "grep", "find"]);
+	assert.deepEqual(parseArgs(["--tools", "+bash", "--tools", "-write"]).tools, ["+bash", "-write"]);
+	assert.deepEqual(parseArgs(["--exclude-tools", "write", "--exclude-tools", "mcp__*"]).excludeTools, ["write", "mcp__*"]);
+	assert.equal(parseArgs([]).tools, undefined);
+	assert.equal(parseArgs([]).excludeTools, undefined);
+});
+
+test("rejects empty, mixed, and conflicting tool lists", () => {
+	assert.throws(() => parseArgs(["--tools", " , "]), UsageError);
+	assert.throws(() => parseArgs(["--tools", "read,+bash"]), UsageError);
+	assert.throws(() => parseArgs(["--tools", "read", "--tools", "+bash"]), UsageError);
+	assert.throws(() => parseArgs(["--read-only", "--tools", "read"]), UsageError);
+	assert.equal(parseArgs(["--read-only", "--exclude-tools", "read"]).readOnly, true);
+});
+
 test("rejects invalid arguments", () => {
 	assert.throws(() => parseArgs(["--model"]), UsageError);
 	assert.throws(() => parseArgs(["--thinking", "infinite"]), UsageError);
