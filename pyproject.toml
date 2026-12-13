@@ -1,0 +1,17 @@
+[project]
+name = "l3agent"
+version = "0.1.0"
+description = "零依赖、可离线运行的最小 Agent 运行时骨架"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+l3agent = "l3agent.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["l3agent", "l3agent.providers", "l3agent.tools"]
