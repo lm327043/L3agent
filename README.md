@@ -1,5 +1,7 @@
 # L3Agent
 
+[![MIT License](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
 基于 **Pi SDK** 的长期维护型 CLI Coding Agent。仓库只包含 TypeScript 实现，直接使用 Pi 的 Agent 循环、模型与认证体系、内置工具、会话持久化、自动重试和上下文压缩。
 
 ## 功能
