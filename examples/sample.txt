@@ -1,0 +1,2 @@
+这是给 examples/demo_mock.py 用的示例文件。
+read_file 工具只会读取 root 目录以内的相对路径，且单文件不超过 64 KB。
