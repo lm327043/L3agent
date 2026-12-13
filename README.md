@@ -12,6 +12,7 @@
 | 模型可替换 | `Provider` 抽象 + OpenAI 兼容实现（云端或本地推理服务通用） |
 | 工具可扩展 | `Tool` = 名称 + 描述 + JSON Schema + 普通函数，注册表负责校验 |
 | 循环可控 | 单轮最多 `max_steps` 次模型调用，工具报错不会炸掉循环 |
+| 流式输出 | `run_stream()` 边生成边产出事件；OpenAI 兼容接口走 SSE，CLI `--stream` 边生成边打印 |
 | 有测试有 CI | `unittest` 全离线测试 + GitHub Actions 多版本矩阵 |
 
 ## 快速开始
@@ -23,14 +24,18 @@ python -m l3agent "现在几点？"
 # 2. 打印每一步：模型输出 / 工具调用 / 工具结果
 python -m l3agent --trace "1 + 2 * 3 等于几？"
 
-# 3. 列出内置工具
+# 3. 流式输出：边生成边打印
+python -m l3agent --stream "现在几点？"
+
+# 4. 列出内置工具
 python -m l3agent --list-tools
 
-# 4. 交互模式（输入 exit 退出）
+# 5. 交互模式（输入 exit 退出）
 python -m l3agent
 
-# 5. 跑完整演示 + 测试
+# 6. 跑完整演示 + 测试
 python examples/demo_mock.py
+python examples/demo_stream.py
 python -m unittest discover -s tests -v
 ```
 
@@ -59,6 +64,7 @@ l3agent/
 │       ├── base.py          # Tool / ToolRegistry / ToolError
 │       └── builtin.py       # get_time / calculate / read_file
 ├── examples/demo_mock.py    # 离线演示脚本
+├── examples/demo_stream.py  # 流式输出演示脚本
 ├── tests/test_agent.py      # 单元测试
 ├── .github/workflows/ci.yml # CI
 └── pyproject.toml
@@ -75,6 +81,9 @@ l3agent/
 
 工具执行失败（未注册、参数不合法、函数抛异常）不会中断循环，
 而是以 `ERROR: ...` 文本作为工具结果交回模型，让模型有机会自我修正。
+
+`Agent.run()` 等完整结果；`Agent.run_stream()` 走同一个循环，只是改用提供方的流式接口，
+边生成边产出事件（见下文“流式输出”）。
 
 ## 接真实模型
 
@@ -93,6 +102,64 @@ python -m l3agent --provider openai --trace "现在几点？"
 ```
 
 密钥只从环境变量读取，不会出现在代码、异常信息或日志里。
+
+## 流式输出
+
+`Agent.run_stream()` 边生成边产出 `AgentEvent`，最后一个事件总是 `final`：
+
+| 事件 `type` | 含义 | 字段 |
+| --- | --- | --- |
+| `text` | 模型输出的一段增量文本 | `text` |
+| `tool_call` | 模型请求执行一个工具 | `tool_call` |
+| `tool_result` | 一个工具执行完毕 | `tool_result` = (工具名, 结果内容) |
+| `final` | 本轮结束 | `result` = 完整的 `RunResult` |
+
+```python
+from l3agent import Agent, MockProvider, build_default_registry
+
+agent = Agent(provider=MockProvider(), tools=build_default_registry())
+for event in agent.run_stream("现在几点？"):
+    if event.type == "text":
+        print(event.text, end="", flush=True)
+    elif event.type == "final":
+        print()
+        print(event.result.stopped_reason)
+```
+
+命令行：
+
+```bash
+python -m l3agent --stream "现在几点？"                   # 边生成边打印
+python -m l3agent --stream --trace "1 + 2 * 3 等于几？"   # 流式输出后，再打印每一步明细
+python examples/demo_stream.py                           # 离线演示
+```
+
+### 提供方这一侧
+
+`generate_stream(messages, tools)` 是一个生成器：每收到一段文本就 `yield` 它，
+结束时 `return` 完整的 `ProviderResponse`（用 `response = yield from provider.generate_stream(...)` 取回）。
+Agent 以 `return` 的完整结果为准，增量只用于边生成边展示。
+
+- `OpenAICompatProvider` 发 `stream=true` 请求，按 SSE 协议边读边产出；工具调用按 `index` 累积分片，
+  流结束后再解析。流被截断、服务端中途报错都会抛 `ProviderError`。
+- `MockProvider` 把文本切成小块依次产出（`stream_chunk_size` / `stream_delay`）。
+- 基类的默认实现退化为一次性调用 `generate()`，所以**只实现了 `generate()` 的提供方不用改代码
+  就能用在流式循环里**，只是没有增量效果。
+
+自己实现流式提供方：
+
+```python
+class MyProvider(Provider):
+    def generate(self, messages, tools):
+        ...
+
+    def generate_stream(self, messages, tools):
+        text = ""
+        for piece in my_backend.stream(messages, tools):
+            text += piece
+            yield piece
+        return ProviderResponse(text=text)
+```
 
 ## 加一个工具
 
@@ -123,7 +190,7 @@ print(agent.run("电量还有多少？").text)
 
 | 切面 | 现状 | 怎么扩展 |
 | --- | --- | --- |
-| 模型层 | `Provider` 抽象 + Mock / OpenAI 兼容两个实现 | 新增子类实现 `generate()`，例如端侧推理后端、分级路由（端侧小模型 + 云端大模型） |
+| 模型层 | `Provider` 抽象 + Mock / OpenAI 兼容两个实现 | 新增子类实现 `generate()`，例如端侧推理后端、分级路由（端侧小模型 + 云端大模型）；要流式输出再覆盖 `generate_stream()` |
 | 工具层 | `ToolRegistry` + 3 个内置工具 | 注册自己的 `Tool`；需要审批/限权的工具可在 handler 外包一层策略 |
 | 记忆层 | `Agent.history` 保存本进程内的多轮消息 | 换成带裁剪、摘要或持久化的实现，替换 `_remember()` |
 | 策略层 | `AgentConfig`（system prompt / max_steps / keep_history） | 需要“关键动作需人工确认”之类的闸门时，在 `_run_tool()` 前插入检查 |
@@ -135,7 +202,8 @@ python -m unittest discover -s tests -v
 ```
 
 测试全部离线：工具校验与安全计算、受限读文件、Agent 循环（正常收敛 / 步数上限 / 工具报错回填）、
-消息序列化、OpenAI 兼容请求构造与响应解析（`urlopen` 被 mock，不发真实请求）。
+消息序列化、OpenAI 兼容请求构造与响应解析（`urlopen` 被 mock，不发真实请求）、
+流式输出（SSE 解析、工具调用分片、截断与报错、事件序列、CLI `--stream`）。
 
 CI 在 push 与 PR 上跑 Python 3.10–3.14 矩阵，并做一次离线冒烟运行。
 
@@ -144,4 +212,4 @@ CI 在 push 与 PR 上跑 Python 3.10–3.14 矩阵，并做一次离线冒烟�
 - `MockProvider` 只是规则匹配，**不具备任何真实模型能力**，仅用于验证链路。
 - 没有持久化记忆：进程退出即丢失对话历史。
 - `read_file` 限定在 root 目录内、单文件 ≤ 64 KB；`calculate` 只支持数字与 `+ - * / // % **`。
-- 尚未提供流式输出、并发工具执行、工具审批与审计日志。
+- 尚未提供并发工具执行、工具审批与审计日志。

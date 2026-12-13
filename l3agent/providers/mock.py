@@ -13,8 +13,9 @@
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Generator, Sequence
 
 from ..messages import Message, ToolCall
 from .base import Provider, ProviderResponse
@@ -56,9 +57,16 @@ class MockProvider(Provider):
 
     name = "mock"
 
-    def __init__(self, rules: Sequence[MockRule] | None = None) -> None:
+    def __init__(
+        self,
+        rules: Sequence[MockRule] | None = None,
+        stream_chunk_size: int = 4,
+        stream_delay: float = 0.0,
+    ) -> None:
         self._rules: tuple[MockRule, ...] = tuple(rules) if rules is not None else DEFAULT_RULES
         self._counter = 0
+        self._chunk_size = max(1, stream_chunk_size)
+        self._stream_delay = max(0.0, stream_delay)
 
     def generate(
         self,
@@ -101,3 +109,17 @@ class MockProvider(Provider):
             text=f"[mock] 没有匹配到可用工具，原样回声：{last.content}",
             raw={"mock": True},
         )
+
+    def generate_stream(
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[dict[str, Any]],
+    ) -> Generator[str, None, ProviderResponse]:
+        """把 generate() 的文本切成小块依次产出；stream_delay 用来模拟生成速度。"""
+        response = self.generate(messages, tools)
+        text = response.text
+        for start in range(0, len(text), self._chunk_size):
+            if start and self._stream_delay:
+                time.sleep(self._stream_delay)
+            yield text[start : start + self._chunk_size]
+        return response

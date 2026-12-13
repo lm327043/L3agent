@@ -1,6 +1,6 @@
 """L3agent —— 零依赖、可离线运行的最小 Agent 运行时骨架。"""
 
-from .agent import DEFAULT_SYSTEM_PROMPT, Agent, AgentConfig, RunResult, Step
+from .agent import DEFAULT_SYSTEM_PROMPT, Agent, AgentConfig, AgentEvent, RunResult, Step
 from .messages import Message, ToolCall
 from .providers import (
     MockProvider,
@@ -17,6 +17,7 @@ __version__ = "0.1.0"
 __all__ = [
     "Agent",
     "AgentConfig",
+    "AgentEvent",
     "RunResult",
     "Step",
     "DEFAULT_SYSTEM_PROMPT",
