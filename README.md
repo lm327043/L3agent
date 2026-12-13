@@ -82,6 +82,8 @@ node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能�
     --max-steps <n>         每次提示允许的模型轮次，默认 20，范围 1–1000
     --read-only             只启用检查工具及安全计算/时间工具
     --extensions            加载 Pi 扩展
+    --trust                 本次运行信任该项目的 .pi 资源
+    --no-trust              本次运行不加载该项目的 .pi 资源
 -c, --continue              继续当前工作目录最近一次 L3Agent 会话
     --no-session           只在内存中保存历史
     --session-dir <dir>     自定义会话目录
@@ -245,3 +247,14 @@ npm 包页面会通过 `package.json` 的 `repository` / `homepage` / `bugs` 字
 扩展默认禁用，因为它们会在 Agent 进程内执行。只有使用 `--extensions` 时才加载 Pi 扩展。未知仓库中的上下文文件、技能和命令输出也应视为不可信输入。
 
 Pi 加载扩展失败时不会抛错，只把错误收集到 `extensionErrors`。L3Agent 会在启动后把每条失败写到 stderr（`Extension failed to load: <path>` 加原因），因此扩展未生效时不会静默。
+
+### 项目信任
+
+项目自带的 `.pi` 资源（`settings.json`、`mcp.json`、`extensions`、`skills`）以及目录链上的 `.agents/skills` 属于**受信任才加载**的内容。判定顺序与 Pi 一致：
+
+1. `--trust` / `--no-trust` 显式覆盖，只对本次运行生效
+2. 项目里没有需要管控的资源时，默认信任
+3. agent 目录 `trust.json` 中已有的决定（与 Pi 共用同一份文件）
+4. 全局设置 `defaultProjectTrust`：`always` 信任，`never` 不信任，`ask` 在没有 UI 的一次性 / JSON 运行中按**不信任**处理
+
+资源被跳过时会在 stderr 打印一行说明，可用 `--trust` 放行。L3Agent 目前不弹交互式信任询问，交互式 REPL 同样按不信任处理；扩展的 `project_trust` 处理器也不参与判定（SDK 未从包根导出该入口）。`session_start` 事件带有 `projectTrusted` 字段供自动化判断。

@@ -6,13 +6,16 @@ import {
 	createAgentSession,
 	DefaultResourceLoader,
 	getAgentDir,
+	hasTrustRequiringProjectResources,
 	ModelRuntime,
+	ProjectTrustStore,
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { findMissingExtensionDependencies, formatExtensionErrors } from "./extension-errors.js";
 import { type CliOptions, parseModelReference } from "./options.js";
 import { createCoreTools } from "./tools.js";
+import { decideProjectTrust, trustNotice, type TrustDecision, type TrustStore } from "./trust.js";
 
 const READ_ONLY_TOOLS = ["read", "grep", "find", "ls", "calculate", "get_time"];
 const HOST_PROMPT = `## L3Agent host instructions
@@ -23,12 +26,16 @@ export interface PiAgent {
 	session: AgentSession;
 	modelRuntime: ModelRuntime;
 	modelFallbackMessage?: string;
+	/** Whether this run loaded the project's `.pi` resources. */
+	projectTrusted: boolean;
 	close(): Promise<void>;
 }
 
 /** Optional inputs reused across session replacements such as `/clear`. */
 export interface OpenAgentDeps {
 	modelRuntime?: ModelRuntime;
+	/** Stored trust decisions; defaults to Pi's `trust.json` in the agent directory. */
+	trustStore?: TrustStore;
 }
 
 type ResolvedModel = NonNullable<CreateAgentSessionOptions["model"]>;
@@ -117,7 +124,8 @@ export async function openAgent(
 			throw new Error("No authenticated chat models found. Run Pi and use /login, or configure a provider API key first.");
 		}
 
-		const settingsManager = SettingsManager.create(cwd, agentDir);
+		// Bootstrap untrusted: the loader resolves project trust below and reloads settings for it.
+		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
@@ -126,7 +134,24 @@ export async function openAgent(
 			noThemes: true,
 			appendSystemPromptOverride: (base) => [...base, HOST_PROMPT],
 		});
-		await resourceLoader.reload();
+		const trustStore = deps.trustStore ?? new ProjectTrustStore(agentDir);
+		const hasProjectResources = hasTrustRequiringProjectResources(cwd);
+		let trust: TrustDecision = { trusted: false, skippedProjectResources: false };
+		await resourceLoader.reload({
+			resolveProjectTrust: async () => {
+				trust = decideProjectTrust({
+					cwd,
+					store: trustStore,
+					hasProjectResources,
+					override: options.trust,
+					defaultTrust: settingsManager.getDefaultProjectTrust(),
+				});
+				return trust.trusted;
+			},
+		});
+		if (options.trust === undefined && trust.skippedProjectResources) {
+			process.stderr.write(`${trustNotice(cwd)}\n`);
+		}
 
 		const createOptions: CreateAgentSessionOptions = {
 			cwd,
@@ -157,6 +182,7 @@ export async function openAgent(
 		return {
 			session,
 			modelRuntime,
+			projectTrusted: trust.trusted,
 			...(modelFallbackMessage ? { modelFallbackMessage } : {}),
 			close: async () => {
 				if (closed) return;
