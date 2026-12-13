@@ -1,6 +1,6 @@
 {
   "name": "l3agent",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A maintainable CLI coding agent powered by the Pi SDK",
   "license": "MIT",
   "repository": {
