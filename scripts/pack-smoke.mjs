@@ -61,6 +61,7 @@ try {
 
 	// 2. Validate the tarball contents.
 	assert(files.includes("dist/cli.js"), "dist/cli.js is missing from the tarball");
+	assert(files.includes("dist/photon_rs_bg.wasm"), "dist/photon_rs_bg.wasm is missing from the tarball");
 	assert(files.includes("dist/index.js"), "dist/index.js is missing from the tarball");
 	assert(files.includes("dist/index.d.ts"), "type declarations are missing from the tarball");
 	assert(files.includes("README.md"), "README.md is missing from the tarball");
@@ -78,6 +79,11 @@ try {
 	run(npm, ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarballPath], workspace);
 
 	const installed = join(workspace, "node_modules", "l3agent");
+	// The CLI bundle inlines the Pi SDK, so a consumer install must not pull it in again.
+	assert(
+		!existsSync(join(workspace, "node_modules", "@earendil-works")),
+		"the installed package still depends on @earendil-works at runtime",
+	);
 	const manifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8"));
 	assert(manifest.license === "MIT", `installed package declares license "${manifest.license}", expected MIT`);
 	assert(existsSync(join(installed, "LICENSE")), "installed package has no LICENSE file");
