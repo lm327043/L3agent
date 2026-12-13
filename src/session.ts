@@ -1,0 +1,126 @@
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+	type AgentSession,
+	type CreateAgentSessionOptions,
+	createAgentSession,
+	DefaultResourceLoader,
+	getAgentDir,
+	ModelRuntime,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import { type CliOptions, parseModelReference } from "./options.js";
+import { createCoreTools } from "./tools.js";
+
+const READ_ONLY_TOOLS = ["read", "grep", "find", "ls", "calculate", "get_time"];
+const HOST_PROMPT = `## L3Agent host instructions
+You are running inside L3Agent, a CLI coding agent built on the Pi SDK.
+Be concise, explain important tool actions, and leave the workspace in a working state.`;
+
+export interface PiAgent {
+	session: AgentSession;
+	modelRuntime: ModelRuntime;
+	modelFallbackMessage?: string;
+	close(): Promise<void>;
+}
+
+export function resolveAgentDir(env: NodeJS.ProcessEnv = process.env): string {
+	return resolve(env.L3AGENT_AGENT_DIR ?? env.L3PI_AGENT_DIR ?? getAgentDir());
+}
+
+export function resolveSessionDir(options: Pick<CliOptions, "sessionDir">, env: NodeJS.ProcessEnv = process.env): string {
+	return resolve(
+		options.sessionDir ?? env.L3AGENT_SESSION_DIR ?? env.L3PI_SESSION_DIR ?? join(homedir(), ".l3agent", "sessions"),
+	);
+}
+
+export function createModelRuntime(agentDir: string): Promise<ModelRuntime> {
+	return ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: join(agentDir, "models.json"),
+	});
+}
+
+function createSessionManager(options: CliOptions, cwd: string, env: NodeJS.ProcessEnv): SessionManager {
+	if (options.noSession) return SessionManager.inMemory(cwd);
+	const sessionDir = resolveSessionDir(options, env);
+	return options.continueSession
+		? SessionManager.continueRecent(cwd, sessionDir)
+		: SessionManager.create(cwd, sessionDir);
+}
+
+/** Build a fully configured SDK session while keeping all lifecycle ownership explicit. */
+export async function openAgent(options: CliOptions, env: NodeJS.ProcessEnv = process.env): Promise<PiAgent> {
+	const cwd = resolve(options.cwd);
+	const agentDir = resolveAgentDir(env);
+	const modelRuntime = await createModelRuntime(agentDir);
+
+	try {
+		let model: CreateAgentSessionOptions["model"];
+		if (options.model) {
+			const reference = parseModelReference(options.model);
+			model = modelRuntime.getModel(reference.provider, reference.id);
+			if (!model) {
+				throw new Error(`Unknown model: ${options.model}. Run "l3agent --list-models" to inspect available models.`);
+			}
+		}
+
+		const available = await modelRuntime.getAvailable();
+		if (model && !available.some((candidate) => candidate.provider === model.provider && candidate.id === model.id)) {
+			throw new Error(`Model ${model.provider}/${model.id} has no usable credentials. Authenticate it with Pi or its provider environment variable.`);
+		}
+		if (!model && available.length === 0) {
+			throw new Error("No authenticated chat models found. Run Pi and use /login, or configure a provider API key first.");
+		}
+
+		const settingsManager = SettingsManager.create(cwd, agentDir);
+		const resourceLoader = new DefaultResourceLoader({
+			cwd,
+			agentDir,
+			settingsManager,
+			noExtensions: !options.extensions,
+			noThemes: true,
+			appendSystemPromptOverride: (base) => [...base, HOST_PROMPT],
+		});
+		await resourceLoader.reload();
+
+		const createOptions: CreateAgentSessionOptions = {
+			cwd,
+			agentDir,
+			modelRuntime,
+			resourceLoader,
+			settingsManager,
+			sessionManager: createSessionManager(options, cwd, env),
+			customTools: createCoreTools(),
+		};
+		if (model) createOptions.model = model;
+		if (options.thinking) createOptions.thinkingLevel = options.thinking;
+		if (options.readOnly) createOptions.tools = READ_ONLY_TOOLS;
+
+		const { session, modelFallbackMessage } = await createAgentSession(createOptions);
+		try {
+			// A custom CLI is not Pi's TUI. Non-TUI extension mode prevents UI assumptions.
+			await session.bindExtensions({ mode: options.json ? "json" : "print" });
+		} catch (error) {
+			session.dispose();
+			throw error;
+		}
+
+		let closed = false;
+		return {
+			session,
+			modelRuntime,
+			...(modelFallbackMessage ? { modelFallbackMessage } : {}),
+			close: async () => {
+				if (closed) return;
+				closed = true;
+				session.dispose();
+				await modelRuntime.settleCredentialWrites();
+			},
+		};
+	} catch (error) {
+		await modelRuntime.settleCredentialWrites();
+		throw error;
+	}
+}

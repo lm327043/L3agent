@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseArgs, parseModelReference, UsageError } from "./options.js";
+
+test("defaults to an interactive session in the supplied cwd", () => {
+	const options = parseArgs([], "/workspace");
+	assert.equal(options.cwd, "/workspace");
+	assert.equal(options.prompt, undefined);
+	assert.equal(options.readOnly, false);
+	assert.equal(options.noSession, false);
+	assert.equal(options.maxSteps, 20);
+});
+
+test("parses model, session, safety, and output options", () => {
+	const options = parseArgs([
+		"--cwd", "/repo",
+		"--model", "openrouter/openai/gpt-5",
+		"--thinking", "high",
+		"--read-only",
+		"--max-steps", "42",
+		"--extensions",
+		"--continue",
+		"--session-dir", "/sessions",
+		"--json",
+		"Review", "src",
+	]);
+	assert.equal(options.cwd, "/repo");
+	assert.equal(options.model, "openrouter/openai/gpt-5");
+	assert.equal(options.thinking, "high");
+	assert.equal(options.readOnly, true);
+	assert.equal(options.maxSteps, 42);
+	assert.equal(options.extensions, true);
+	assert.equal(options.continueSession, true);
+	assert.equal(options.sessionDir, "/sessions");
+	assert.equal(options.json, true);
+	assert.equal(options.prompt, "Review src");
+});
+
+test("supports option-like prompt text after --", () => {
+	const options = parseArgs(["--no-session", "--", "--not-an-option"]);
+	assert.equal(options.prompt, "--not-an-option");
+	assert.equal(options.noSession, true);
+});
+
+test("rejects invalid arguments", () => {
+	assert.throws(() => parseArgs(["--model"]), UsageError);
+	assert.throws(() => parseArgs(["--thinking", "infinite"]), UsageError);
+	assert.throws(() => parseArgs(["--unknown"]), UsageError);
+	assert.throws(() => parseArgs(["--max-steps", "0"]), UsageError);
+	assert.throws(() => parseArgs(["--max-steps", "1.5"]), UsageError);
+	assert.throws(() => parseArgs(["--max-steps", "1001"]), UsageError);
+	assert.throws(() => parseArgs(["--json"]), UsageError);
+	assert.throws(() => parseArgs(["--continue", "--no-session"]), UsageError);
+	assert.throws(() => parseArgs(["--no-session", "--session-dir", "/tmp/sessions"]), UsageError);
+	assert.throws(() => parseArgs(["--list-models", "hello"]), UsageError);
+});
+
+test("splits only the first slash in a model reference", () => {
+	assert.deepEqual(parseModelReference("openrouter/anthropic/claude-sonnet"), {
+		provider: "openrouter",
+		id: "anthropic/claude-sonnet",
+	});
+	assert.throws(() => parseModelReference("missing-slash"), UsageError);
+	assert.throws(() => parseModelReference("provider/"), UsageError);
+});

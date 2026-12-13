@@ -1,215 +1,130 @@
-# L3agent
+# L3Agent
 
-零依赖、可离线运行的最小 Agent 运行时骨架。
+基于 **Pi SDK** 的长期维护型 CLI Coding Agent。仓库只包含 TypeScript 实现，直接使用 Pi 的 Agent 循环、模型与认证体系、内置工具、会话持久化、自动重试和上下文压缩。
 
-只用 Python 标准库：没有第三方包，没有构建步骤，克隆下来就能跑。
-默认使用内置的离线 Mock 提供方，**不需要任何 API key 就能把“模型 → 工具 → 结果回填”整条链路跑通**。
+## 功能
 
-| 特性 | 说明 |
+- 一次性命令与交互式终端
+- 文本流式输出、工具调用状态及自动重试事件
+- Pi 内置 `read` / `bash` / `edit` / `write` 等 Coding 工具
+- 安全的 `calculate` / `get_time` Pi `customTools`
+- 可配置 `--max-steps` 模型轮次预算
+- 模型与 thinking level 选择
+- 持久会话、`--continue`、自动压缩及分支感知上下文
+- `--read-only` 检查和 `--no-session` 临时运行
+- 面向自动化的 JSONL 事件流
+- 可编程 TypeScript API，入口为 `src/index.ts`
+
+## 环境与认证
+
+- Node.js **22.19+**
+- 至少一个已认证的 Pi Provider
+
+默认复用 Pi 的 agent 目录，包括 `auth.json`、`models.json`、设置、技能、提示模板和上下文文件。可以先运行 `pi`，通过 `/login` 完成认证；也可以配置 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY` 等 Provider 环境变量。
+
+```bash
+l3agent --list-models
+```
+
+如需隔离配置，设置 `L3AGENT_AGENT_DIR` 指向另一个 Pi 兼容配置目录。
+
+## 安装与运行
+
+```bash
+npm install --ignore-scripts
+npm run build
+
+node dist/cli.js "解释这个仓库"
+node dist/cli.js --read-only "审查 src/"
+node dist/cli.js --list-models
+```
+
+安装本地命令：
+
+```bash
+npm link
+
+l3agent "这个项目是做什么的？"
+l3agent --model anthropic/claude-sonnet-4-6 --thinking high
+l3agent --continue
+```
+
+`l3pi` 暂时保留为同一命令的过渡别名。
+
+## CLI
+
+```text
+-C, --cwd <dir>             工具执行和资源发现的工作目录
+-m, --model <provider/id>   选择模型
+-t, --thinking <level>      off / minimal / low / medium / high / xhigh / max
+    --max-steps <n>         每次提示允许的模型轮次，默认 20，范围 1–1000
+    --read-only             只启用检查工具及安全计算/时间工具
+    --extensions            加载 Pi 扩展
+-c, --continue              继续当前工作目录最近一次 L3Agent 会话
+    --no-session           只在内存中保存历史
+    --session-dir <dir>     自定义会话目录
+    --json                  为一次性提示输出 JSONL
+    --list-models           列出已认证模型
+```
+
+交互命令：
+
+| 命令 | 作用 |
 | --- | --- |
-| 零运行时依赖 | 仅标准库（`dataclasses` / `json` / `urllib` / `ast`），端侧移植友好 |
-| 离线可跑 | `MockProvider` 确定性替身，不联网、不需要密钥 |
-| 模型可替换 | `Provider` 抽象 + OpenAI 兼容实现（云端或本地推理服务通用） |
-| 工具可扩展 | `Tool` = 名称 + 描述 + JSON Schema + 普通函数，注册表负责校验 |
-| 循环可控 | 单轮最多 `max_steps` 次模型调用，工具报错不会炸掉循环 |
-| 流式输出 | `run_stream()` 边生成边产出事件；OpenAI 兼容接口走 SSE，CLI `--stream` 边生成边打印 |
-| 有测试有 CI | `unittest` 全离线测试 + GitHub Actions 多版本矩阵 |
+| `/help` | 显示帮助 |
+| `/model` | 查看模型和 thinking level |
+| `/tools` | 查看当前启用的工具 |
+| `/session` | 查看会话 ID 和文件 |
+| `/exit`、`/quit` | 退出 |
 
-## 快速开始
+运行中按 Ctrl+C 中止当前提示；空闲时按 Ctrl+C 或 Ctrl+D 退出。
 
-```bash
-# 1. 单轮运行（离线 Mock）
-python -m l3agent "现在几点？"
+### 会话
 
-# 2. 打印每一步：模型输出 / 工具调用 / 工具结果
-python -m l3agent --trace "1 + 2 * 3 等于几？"
-
-# 3. 流式输出：边生成边打印
-python -m l3agent --stream "现在几点？"
-
-# 4. 列出内置工具
-python -m l3agent --list-tools
-
-# 5. 交互模式（输入 exit 退出）
-python -m l3agent
-
-# 6. 跑完整演示 + 测试
-python examples/demo_mock.py
-python examples/demo_stream.py
-python -m unittest discover -s tests -v
-```
-
-可选安装（装成命令行工具）：
+默认保存在 `~/.l3agent/sessions`，按工作目录选择最近会话：
 
 ```bash
-pip install -e .   # 之后可直接用 l3agent "..."
+l3agent --continue "继续上一个任务"
+l3agent --session-dir /path/to/sessions
+l3agent --no-session "不要写入会话文件"
 ```
 
-要求 Python ≥ 3.10。
+旧环境变量 `L3PI_AGENT_DIR` 和 `L3PI_SESSION_DIR` 仍兼容；新名称分别为 `L3AGENT_AGENT_DIR` 和 `L3AGENT_SESSION_DIR`。
 
-## 目录结构
-
-```
-l3agent/
-├── l3agent/
-│   ├── __init__.py          # 公共 API 导出
-│   ├── __main__.py          # CLI 入口：python -m l3agent
-│   ├── agent.py             # 核心循环 + AgentConfig / RunResult / Step
-│   ├── messages.py          # Message / ToolCall 及 OpenAI 兼容序列化
-│   ├── providers/
-│   │   ├── base.py          # Provider 抽象、ProviderResponse、ProviderError
-│   │   ├── mock.py          # 离线确定性替身
-│   │   └── openai_compat.py # OpenAI 兼容 HTTP 实现（urllib）
-│   └── tools/
-│       ├── base.py          # Tool / ToolRegistry / ToolError
-│       └── builtin.py       # get_time / calculate / read_file
-├── examples/demo_mock.py    # 离线演示脚本
-├── examples/demo_stream.py  # 流式输出演示脚本
-├── tests/test_agent.py      # 单元测试
-├── .github/workflows/ci.yml # CI
-└── pyproject.toml
-```
-
-## 核心循环
-
-```
-用户输入 → Provider.generate(messages, tools)
-             ├─ 只有文本            → 结束，返回最终回答
-             └─ 有 tool_calls       → 逐个执行工具 → 结果作为 tool 消息回填 → 再次调用模型
-                                        （达到 max_steps 强制停下，stopped_reason="max_steps"）
-```
-
-工具执行失败（未注册、参数不合法、函数抛异常）不会中断循环，
-而是以 `ERROR: ...` 文本作为工具结果交回模型，让模型有机会自我修正。
-
-`Agent.run()` 等完整结果；`Agent.run_stream()` 走同一个循环，只是改用提供方的流式接口，
-边生成边产出事件（见下文“流式输出”）。
-
-## 接真实模型
-
-`OpenAICompatProvider` 走标准 `/chat/completions`，云端服务和本地推理服务都能用：
-
-| 环境变量 | 含义 | 默认值 |
-| --- | --- | --- |
-| `L3AGENT_BASE_URL` | 接口基础地址 | `https://api.openai.com/v1` |
-| `L3AGENT_API_KEY` | 密钥，本地服务可留空 | 空 |
-| `L3AGENT_MODEL` | 模型名 | `gpt-4o-mini` |
+### JSONL 自动化
 
 ```bash
-export L3AGENT_BASE_URL="http://localhost:8000/v1"
-export L3AGENT_MODEL="your-model"
-python -m l3agent --provider openai --trace "现在几点？"
+l3agent --json --no-session "列出 package.json 中的 scripts" > events.jsonl
 ```
 
-密钥只从环境变量读取，不会出现在代码、异常信息或日志里。
+stdout 只包含 JSON 记录：`session_start`、`text`、`tool_start`、`tool_end`、`settled` 和 `result`。诊断信息写入 stderr。最终 `result` 包含完整回答、停止原因和会话 ID；达到轮次预算时 `stopReason` 为 `max_steps`。
 
-## 流式输出
+## 架构
 
-`Agent.run_stream()` 边生成边产出 `AgentEvent`，最后一个事件总是 `final`：
-
-| 事件 `type` | 含义 | 字段 |
-| --- | --- | --- |
-| `text` | 模型输出的一段增量文本 | `text` |
-| `tool_call` | 模型请求执行一个工具 | `tool_call` |
-| `tool_result` | 一个工具执行完毕 | `tool_result` = (工具名, 结果内容) |
-| `final` | 本轮结束 | `result` = 完整的 `RunResult` |
-
-```python
-from l3agent import Agent, MockProvider, build_default_registry
-
-agent = Agent(provider=MockProvider(), tools=build_default_registry())
-for event in agent.run_stream("现在几点？"):
-    if event.type == "text":
-        print(event.text, end="", flush=True)
-    elif event.type == "final":
-        print()
-        print(event.result.stopped_reason)
+```text
+src/cli.ts        命令入口、进程退出码和信号处理
+src/options.ts    纯参数与模型引用解析
+src/session.ts    ModelRuntime、资源、设置、会话和生命周期
+src/runner.ts     一次性/交互共用的提示执行与轮次预算
+src/repl.ts       交互输入与本地命令
+src/presenter.ts  人类可读输出与 JSONL 事件
+src/tools.ts      安全计算、本地时间及 Pi customTools
+src/index.ts      可编程公共 API
 ```
 
-命令行：
+Pi `AgentSession` 负责模型调用、工具执行、上下文、重试和压缩；本项目只负责 CLI 产品行为、宿主工具和生命周期。SDK 在当前 Node.js 进程内运行，不需要启动 Pi 子进程。
+
+## 验证
 
 ```bash
-python -m l3agent --stream "现在几点？"                   # 边生成边打印
-python -m l3agent --stream --trace "1 + 2 * 3 等于几？"   # 流式输出后，再打印每一步明细
-python examples/demo_stream.py                           # 离线演示
+npm run check
+npm test
 ```
 
-### 提供方这一侧
+测试使用 Node 内置测试运行器，不调用真实模型。CI 在 Node.js 22.19 和 24 上执行依赖安装、TypeScript 严格检查及完整测试。
 
-`generate_stream(messages, tools)` 是一个生成器：每收到一段文本就 `yield` 它，
-结束时 `return` 完整的 `ProviderResponse`（用 `response = yield from provider.generate_stream(...)` 取回）。
-Agent 以 `return` 的完整结果为准，增量只用于边生成边展示。
+## 安全
 
-- `OpenAICompatProvider` 发 `stream=true` 请求，按 SSE 协议边读边产出；工具调用按 `index` 累积分片，
-  流结束后再解析。流被截断、服务端中途报错都会抛 `ProviderError`。
-- `MockProvider` 把文本切成小块依次产出（`stream_chunk_size` / `stream_delay`）。
-- 基类的默认实现退化为一次性调用 `generate()`，所以**只实现了 `generate()` 的提供方不用改代码
-  就能用在流式循环里**，只是没有增量效果。
+默认 Coding 工具可以修改文件并执行命令，权限与当前 OS 用户相同。检查项目时使用 `--read-only`；需要强隔离时使用容器或沙箱。
 
-自己实现流式提供方：
-
-```python
-class MyProvider(Provider):
-    def generate(self, messages, tools):
-        ...
-
-    def generate_stream(self, messages, tools):
-        text = ""
-        for piece in my_backend.stream(messages, tools):
-            text += piece
-            yield piece
-        return ProviderResponse(text=text)
-```
-
-## 加一个工具
-
-```python
-from l3agent import Agent, MockProvider, Tool, ToolRegistry
-
-def get_battery() -> str:
-    return "87%"
-
-registry = ToolRegistry([
-    Tool(
-        name="get_battery",
-        description="读取设备电量百分比。",
-        parameters={"type": "object", "properties": {}, "additionalProperties": False},
-        handler=get_battery,
-    )
-])
-
-agent = Agent(provider=MockProvider(), tools=registry)
-print(agent.run("电量还有多少？").text)
-```
-
-注册表在执行前会校验必填参数、拒绝未知参数；返回非字符串会自动 JSON 编码。
-
-## 扩展点
-
-当前骨架刻意**不定死 “L3” 的具体语义**，先把四个切面留出来：
-
-| 切面 | 现状 | 怎么扩展 |
-| --- | --- | --- |
-| 模型层 | `Provider` 抽象 + Mock / OpenAI 兼容两个实现 | 新增子类实现 `generate()`，例如端侧推理后端、分级路由（端侧小模型 + 云端大模型）；要流式输出再覆盖 `generate_stream()` |
-| 工具层 | `ToolRegistry` + 3 个内置工具 | 注册自己的 `Tool`；需要审批/限权的工具可在 handler 外包一层策略 |
-| 记忆层 | `Agent.history` 保存本进程内的多轮消息 | 换成带裁剪、摘要或持久化的实现，替换 `_remember()` |
-| 策略层 | `AgentConfig`（system prompt / max_steps / keep_history） | 需要“关键动作需人工确认”之类的闸门时，在 `_run_tool()` 前插入检查 |
-
-## 测试与 CI
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-测试全部离线：工具校验与安全计算、受限读文件、Agent 循环（正常收敛 / 步数上限 / 工具报错回填）、
-消息序列化、OpenAI 兼容请求构造与响应解析（`urlopen` 被 mock，不发真实请求）、
-流式输出（SSE 解析、工具调用分片、截断与报错、事件序列、CLI `--stream`）。
-
-CI 在 push 与 PR 上跑 Python 3.10–3.14 矩阵，并做一次离线冒烟运行。
-
-## 当前限制
-
-- `MockProvider` 只是规则匹配，**不具备任何真实模型能力**，仅用于验证链路。
-- 没有持久化记忆：进程退出即丢失对话历史。
-- `read_file` 限定在 root 目录内、单文件 ≤ 64 KB；`calculate` 只支持数字与 `+ - * / // % **`。
-- 尚未提供并发工具执行、工具审批与审计日志。
+扩展默认禁用，因为它们会在 Agent 进程内执行。只有使用 `--extensions` 时才加载 Pi 扩展。未知仓库中的上下文文件、技能和命令输出也应视为不可信输入。
