@@ -75,6 +75,11 @@ test("rejects empty, mixed, and conflicting tool lists", () => {
 	assert.equal(parseArgs(["--read-only", "--exclude-tools", "read"]).readOnly, true);
 });
 
+test("parses the MCP switch", () => {
+	assert.equal(parseArgs([]).noMcp, false);
+	assert.equal(parseArgs(["--no-mcp"]).noMcp, true);
+});
+
 test("rejects invalid arguments", () => {
 	assert.throws(() => parseArgs(["--model"]), UsageError);
 	assert.throws(() => parseArgs(["--thinking", "infinite"]), UsageError);
