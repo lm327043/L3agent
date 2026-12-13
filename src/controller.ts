@@ -52,6 +52,10 @@ export class AgentController {
 		return this.agent.modelFallbackMessage;
 	}
 
+	get projectTrusted(): boolean {
+		return this.agent.projectTrusted;
+	}
+
 	run(prompt: string): Promise<RunSummary> {
 		return this.runner.run(prompt);
 	}

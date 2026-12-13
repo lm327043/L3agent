@@ -2,6 +2,9 @@
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { AgentController } from "./controller.js";
+import { tryDaemonOneShot } from "./daemon/client.js";
+import { runDaemonCommand } from "./daemon/lifecycle.js";
+import { daemonEndpoint, resolveDaemonDir } from "./daemon/paths.js";
 import { parseArgs, UsageError } from "./options.js";
 import { exitCodeForRun, HumanPresenter, JsonPresenter, type RunSummary } from "./presenter.js";
 import { runRepl } from "./repl.js";
@@ -12,8 +15,12 @@ import { VERSION } from "./version.js";
 const HELP = `L3Agent ${VERSION} — a CLI coding agent built on the Pi SDK
 
 Usage:
-  l3a [options] [prompt...]  Run one prompt and exit
-  l3a [options]              Start an interactive session
+  l3a [options] [prompt...]  Run one prompt and exit (via the daemon when one is running)
+  l3a [options]              Start an interactive session (always in-process)
+  l3a daemon start           Start the background daemon
+  l3a daemon stop            Stop the background daemon
+  l3a daemon status          Show daemon status (exit 1 when not running)
+  l3a daemon run             Run the daemon in the foreground
 
 Options:
   -C, --cwd <dir>                Workspace for tools and resource discovery
@@ -31,6 +38,9 @@ Options:
       --no-session               Keep conversation history in memory only
       --session-dir <dir>        Override the L3Agent session directory
       --json                     Emit JSONL events for a one-shot prompt
+      --local                    Run in-process even when a daemon is running
+      --daemon                   Require the daemon; fail when none is running
+      --idle-timeout <minutes>   Daemon idle-session retention, 0 disables (default: 30)
       --no-stdin                 Ignore piped stdin
       --no-usage                 Do not print the per-prompt [usage] line
       --list-models              List authenticated chat models and exit
@@ -47,6 +57,9 @@ Examples:
   l3a --read-only --model anthropic/claude-sonnet-4-6 "Review src/"
   l3a --continue
   l3a --json --no-session "List the project scripts"
+  l3a daemon start
+  l3a "Explain this repository"   # served by the daemon, session stays warm
+  l3a --local "Explain this repository"  # bypass the daemon
   git diff | l3a "Review this diff"
   cat error.log | l3a --json
 
@@ -90,9 +103,20 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
 		options.cwd = cwd;
 
 		if (options.listModels) return await listModels(options.json, env);
+		if (options.daemonCommand) return await runDaemonCommand(options, env);
 
 		const stdin = options.noStdin ? undefined : await readPipedStdin(process.stdin);
 		const target = resolvePrompt({ prompt: options.prompt, stdin, json: options.json });
+
+		// One-shot prompts prefer the resident daemon: its cached sessions skip the per-process
+		// startup cost. Interactive REPLs stay local because their slash commands are host-side.
+		if (target.mode === "oneshot" && !options.local) {
+			const result = await tryDaemonOneShot(daemonEndpoint(resolveDaemonDir(env)), options, target.prompt);
+			if (result) return result.exitCode;
+			if (options.viaDaemon) {
+				throw new Error('No L3Agent daemon is running. Start one with "l3a daemon start", or omit --daemon.');
+			}
+		}
 
 		const agent = await openAgent(options, env);
 		const presenter = options.json

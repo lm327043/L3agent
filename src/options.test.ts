@@ -106,3 +106,27 @@ test("splits only the first slash in a model reference", () => {
 	assert.throws(() => parseModelReference("missing-slash"), UsageError);
 	assert.throws(() => parseModelReference("provider/"), UsageError);
 });
+
+test("parses daemon subcommands and daemon-related flags", () => {
+	assert.equal(parseArgs(["daemon", "run"]).daemonCommand, "run");
+	assert.equal(parseArgs(["daemon", "start"]).daemonCommand, "start");
+	assert.equal(parseArgs(["daemon", "stop"]).daemonCommand, "stop");
+	assert.equal(parseArgs(["daemon", "status", "--json"]).daemonCommand, "status");
+	assert.equal(parseArgs(["daemon", "status", "--json"]).json, true);
+	assert.equal(parseArgs(["daemon", "run", "--idle-timeout", "5"]).idleTimeoutMs, 300_000);
+	assert.equal(parseArgs(["daemon", "run", "--idle-timeout", "0"]).idleTimeoutMs, 0);
+	assert.equal(parseArgs([]).idleTimeoutMs, 30 * 60_000);
+	assert.equal(parseArgs(["--local", "hi"]).local, true);
+	assert.equal(parseArgs(["--daemon", "hi"]).viaDaemon, true);
+	// Daemon flags may follow the subcommand and must not become prompt words.
+	assert.equal(parseArgs(["daemon", "run", "--idle-timeout", "5"]).prompt, undefined);
+});
+
+test("rejects invalid daemon invocations", () => {
+	assert.throws(() => parseArgs(["daemon"]), UsageError);
+	assert.throws(() => parseArgs(["daemon", "restart"]), UsageError);
+	assert.throws(() => parseArgs(["daemon", "status", "hello"]), UsageError);
+	assert.throws(() => parseArgs(["--local", "--daemon", "hi"]), UsageError);
+	assert.throws(() => parseArgs(["daemon", "run", "--idle-timeout", "-1"]), UsageError);
+	assert.throws(() => parseArgs(["daemon", "run", "--idle-timeout", "1.5"]), UsageError);
+});
