@@ -6,13 +6,13 @@ import { exitCodeForRun, HumanPresenter, JsonPresenter, type RunSummary } from "
 import { runRepl } from "./repl.js";
 import { PromptRunner } from "./runner.js";
 import { createModelRuntime, openAgent, resolveAgentDir } from "./session.js";
+import { VERSION } from "./version.js";
 
-const VERSION = "0.2.0";
 const HELP = `L3Agent ${VERSION} — a CLI coding agent built on the Pi SDK
 
 Usage:
-  l3agent [options] [prompt...]  Run one prompt and exit
-  l3agent [options]              Start an interactive session
+  l3a [options] [prompt...]  Run one prompt and exit
+  l3a [options]              Start an interactive session
 
 Options:
   -C, --cwd <dir>                Workspace for tools and resource discovery
@@ -35,10 +35,10 @@ Environment:
   Provider variables             ANTHROPIC_API_KEY, OPENAI_API_KEY, etc.
 
 Examples:
-  l3agent "Explain this repository"
-  l3agent --read-only --model anthropic/claude-sonnet-4-6 "Review src/"
-  l3agent --continue
-  l3agent --json --no-session "List the project scripts"`;
+  l3a "Explain this repository"
+  l3a --read-only --model anthropic/claude-sonnet-4-6 "Review src/"
+  l3a --continue
+  l3a --json --no-session "List the project scripts"`;
 
 async function listModels(json: boolean, env: NodeJS.ProcessEnv): Promise<number> {
 	const runtime = await createModelRuntime(resolveAgentDir(env));
@@ -131,7 +131,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2), env:
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		process.stderr.write(`${error instanceof UsageError ? "Usage error" : "Error"}: ${message}\n`);
-		if (error instanceof UsageError) process.stderr.write("Run l3agent --help for usage.\n");
+		if (error instanceof UsageError) process.stderr.write("Run l3a --help for usage.\n");
 		return error instanceof UsageError ? 2 : 1;
 	}
 }
