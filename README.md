@@ -96,13 +96,13 @@ node dist/cli.js --version   # 仅需 Node.js 22.19+，无 node_modules 也能�
     --json                  为一次性提示输出 JSONL
     --local                 即使守护进程在运行也在本进程执行
     --daemon                强制走守护进程，未运行则报错
-    --idle-timeout <分钟>   守护进程空闲会话回收时间，0 表示不回收（默认 30）
+    --idle-timeout <分钟>   守护进程启动时的空闲会话回收阈值，0 表示不回收（默认 30）
     --no-stdin              忽略管道 stdin
     --no-usage              不打印每次提示的 [usage] 行
     --list-models           列出已认证模型
 ```
 
-守护进程子命令：`l3a daemon start`（后台启动）、`l3a daemon stop`、`l3a daemon status`（未运行时退出码 1）、`l3a daemon run`（前台运行，供调试或服务管理器托管）。详见「守护进程」一节。
+守护进程子命令：`l3a daemon start`（后台启动）、`l3a daemon stop`（停止）、`l3a daemon status [--json]`（查看状态，未运行时退出码 1）、`l3a daemon run`（前台运行，供调试或服务管理器托管）。详见「[守护进程](#守护进程)」一节。
 
 ### 工具策略
 
@@ -218,34 +218,65 @@ stdout 只包含 JSON 记录：`session_start`、`text`、`tool_start`、`tool_e
 
 ## 守护进程
 
-L3Agent 可以作为常驻守护进程运行，一次性提示默认优先转发给它，避免每次提示都重新加载 SDK、MCP 和会话的开销：
+L3Agent 可以作为常驻守护进程运行，一次性提示默认优先转发给它，避免每次提示都重新加载 SDK、MCP 和会话的开销。守护进程不会自动启动；没有运行时一次性提示自动回退到本进程执行。
 
 ```bash
 l3a daemon start        # 后台启动（detached），返回时守护进程已就绪
-l3a daemon status       # pid、版本、运行时长、缓存会话数；未运行时退出码 1
+l3a daemon status       # pid、版本、运行时长、缓存会话数、端点；未运行时退出码 1
 l3a daemon stop         # 优雅停止（IPC shutdown，超时后按 pid 终止）
-l3a daemon run          # 前台运行，日志直接打到 stderr，适合 systemd 等服务管理器
+l3a daemon run          # 前台运行，日志直接打到 stderr，适合调试或服务管理器
 
 l3a "解释这个仓库"           # 守护进程在运行 → 转发；不在运行 → 自动回退到本进程
 l3a --daemon "解释这个仓库"   # 强制走守护进程，未运行则报错
 l3a --local "解释这个仓库"    # 强制本进程执行
 ```
 
-行为约定：
+### 子命令
 
-- **会话复用**：守护进程按配置指纹（cwd、模型、thinking、工具策略、只读、会话选项等）缓存会话；相同配置的后续提示复用同一会话，`sessionUsage` 持续累计，等价于始终开着 `--continue`。不同配置各自独立会话
-- **串行与并行**：同一会话上的提示排队串行执行；不同会话之间互不影响
-- **空闲回收**：会话默认空闲 30 分钟后关闭（`--idle-timeout`，0 表示不回收）；`daemon stop` 会关闭全部会话
-- **输出一致**：守护进程无损转发 `AgentSessionEvent`，客户端用本地同一套 presenter 渲染，人类输出与 `--json` JSONL（含 `session_start`、`result`、usage 字段）与本进程运行一致
-- **中断**：客户端 Ctrl+C 断开连接，守护进程会中止该请求的会话运行
-- **交互式 REPL 不转发**：`l3a` 无提示词进入的交互模式始终在本进程运行（斜杠命令、readline 都是宿主侧行为）
-- **凭据**：守护进程使用启动它时的环境与 Pi 认证目录；之后修改 API key / `auth.json` 需要 `l3a daemon stop && l3a daemon start` 才会生效
+| 命令 | 行为 |
+| --- | --- |
+| `l3a daemon start` | 后台（detached）启动守护进程，并轮询等待其就绪（最多 20 秒）后返回；子进程输出追加到 `<状态目录>/daemon.log`。端点已有实例时打印现有 pid 并以 0 退出 |
+| `l3a daemon stop` | 通过 IPC 请求优雅停止：中止运行中的提示、关闭全部会话、清理端点与 `daemon.json`；5 秒内未停止则按 pid 强制终止。未运行时打印提示并以 0 退出 |
+| `l3a daemon status` | 打印 pid、版本、运行时长、缓存会话数和端点；`--json` 输出 JSON（未运行时 `{"running":false}` 且退出码 1，运行时退出码 0） |
+| `l3a daemon run` | 前台运行，监听地址与日志写到 stderr，SIGINT / SIGTERM 优雅退出；同一端点已有实例时报错并以 1 退出。适合 systemd 等服务管理器托管或前台调试 |
 
-进程与通信：
+- `--idle-timeout <分钟>` 只在 `daemon start` / `daemon run` 启动守护进程时生效（`daemon start` 会把该值传给后台进程），默认 30，范围 0–10080 的整数，0 表示不回收；对已在运行的守护进程传该参数不会改变其设置，需要停止后重新启动
+- 状态目录默认 `~/.l3agent/daemon`，可用 `L3AGENT_DAEMON_DIR` 覆盖，包含 `daemon.json`（pid、端点、版本、启动时间）、`daemon.log`（`daemon start` 的 stdout/stderr）以及非 Windows 平台的 `daemon.sock`
+- 状态目录按 `L3AGENT_DAEMON_DIR` 隔离，每个目录对应独立端点，多套配置互不影响；`daemon start` 检测到已有实例时直接返回，`daemon run` 检测到已有实例时报错退出，都不会起第二个
 
-- 端点是本机 IPC：Windows 为命名管道（`\\.\pipe\l3agent-<hash>`），其他平台为 Unix socket（权限 0600），不接受网络连接；协议为 JSONL，记录类型有 `prompt` / `ping` / `shutdown` 请求与 `hello` / `event` / `result` / `pong` / `error` 响应
-- 状态目录默认 `~/.l3agent/daemon`（可用 `L3AGENT_DAEMON_DIR` 覆盖），包含端点、`daemon.json`（pid、端点、启动时间）和 `daemon.log`（`daemon start` 的 stdout/stderr）
-- 目录或端点按状态目录隔离，多套配置互不影响；重复 `daemon start` / `daemon run` 会检测到已有实例，不会起第二个
+### 转发规则与 `--local` / `--daemon`
+
+| 调用方式 | 守护进程在运行 | 守护进程未运行 |
+| --- | --- | --- |
+| 默认（一次性提示） | 转发给守护进程执行 | 自动在本进程执行 |
+| `--local` | 忽略守护进程，在本进程执行 | 在本进程执行 |
+| `--daemon` | 转发给守护进程执行 | 报错并以退出码 1 退出，提示先运行 `l3a daemon start` |
+
+- `--local` 与 `--daemon` 互斥，同时传入报用法错误（退出码 2）
+- "在运行"指能连上当前状态目录对应的本机端点（连接超时 1.5 秒）。只有连不上时默认模式才回退本地；一旦请求已转发，模型、工具或会话错误原样返回，不会再次本地重试
+- 无提示词的交互式 REPL 始终在本进程运行，不受这两个开关影响（`--daemon` 只约束一次性提示；斜杠命令和 readline 都是宿主侧行为）
+- 两种运行方式的输出一致：守护进程无损转发 `AgentSessionEvent`，客户端用本地同一套 presenter 渲染，因此人类输出、`--json` JSONL（含 `session_start`、`result`、usage 字段）和退出码都与本进程运行一致
+- 中断语义一致：转发模式下按 Ctrl+C 会断开连接，守护进程随后中止该请求的会话运行，客户端以退出码 130 退出
+- 凭据与配置：守护进程使用启动它时的环境变量与 Pi 认证目录（不随请求变化）；之后修改 API key 或 `auth.json` 需要 `l3a daemon stop && l3a daemon start` 才会生效
+
+### 会话复用
+
+- 守护进程按**配置指纹**缓存会话。指纹只包含影响 agent 会话的选项：`cwd`、`model`、`thinking`、`maxSteps`、`readOnly`、`extensions`、`noMcp`、`trust`、`tools`、`excludeTools`、`noSession`、`continueSession`、`sessionDir`；展示与传输相关选项（`--json`、`--no-usage`、`--local`、`--daemon`、`--idle-timeout`、`--no-stdin`）不参与，因此同一会话可同时服务人类输出和 `--json` 调用
+- 相同指纹的后续提示复用同一个已加载的会话，对话上下文在守护进程内延续，`sessionUsage` 持续累计；不同指纹各自独立，首次收到该配置的提示时才加载会话
+- 同一会话上的提示按到达顺序串行排队执行；不同会话之间互不影响，可并行执行。相同指纹同时到达的首批请求只会创建一次会话
+- 会话缓存只在守护进程内存中：`daemon stop`、守护进程退出，或会话被空闲回收后，相同指纹的下一次提示会新建会话，不会自动恢复之前的上下文。未加 `--no-session` 时会话仍按通常规则写入会话目录，但普通新会话不会自动续接旧对话；需要跨守护进程重启接续最近会话时使用 `--continue`（它本身也是指纹的一部分）
+
+### 空闲回收
+
+- 每次提示开始与结束时刷新该会话的最近使用时间；守护进程约每分钟扫描一次，关闭空闲时间超过 `--idle-timeout` 的缓存会话并从缓存移除，因此实际回收时间可能比阈值晚最多约 1 分钟
+- 正在运行的会话不会被回收；扫描期间有请求开始执行的会话也不会被中途关闭
+- 回收只关闭并移除缓存，不删除磁盘上的会话文件；之后相同指纹的提示会按「会话复用」的规则新建会话
+- `--idle-timeout 0` 关闭扫描，会话一直保留到 `daemon stop`；`daemon stop` 会立即中止运行中的提示并关闭全部会话，不等待空闲超时
+
+### 进程与通信
+
+- 端点是本机 IPC：Windows 为命名管道（`\\.\pipe\l3agent-<hash>`，hash 由状态目录路径得出），其他平台为 `<状态目录>/daemon.sock`（权限 0600），不接受网络连接
+- 协议为 JSONL：请求有 `prompt` / `ping` / `shutdown`，响应有 `hello` / `event` / `result` / `pong` / `error`；每条 `prompt` 携带完整 CLI 选项和提示内容，服务端按其中的 `cwd` 定位工作目录
 
 ## 架构
 
